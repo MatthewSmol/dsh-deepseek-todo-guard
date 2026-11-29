@@ -18,22 +18,32 @@ Every 30 seconds (configurable) the watcher walks the live sessions and:
 | no list in the current turn | creates one from the human request |
 | the list is left over from a previous turn | replaces it with a current one |
 | the turn ended and items are unfinished | marks the finished ones completed |
-| the list exists in this turn and is fresh | leaves it alone |
+| the agent wrote the list itself | leaves it alone until `turn/end` |
+| the Shared tasks board has live tasks | mirrors the board into the plaque |
 
 The list is restored the moment a turn starts (the projection resets there) and
 catches up after every model step, so the plaque never lags behind the work.
+A list written by the agent is never overwritten: only its statuses may be closed
+at `turn/end` if the agent forgot to mark them.
+
+With **Agent Teamwork** enabled, the `Shared tasks` board becomes the source of
+truth: task subjects and statuses are mirrored into `todo/write` directly, without
+a model call and without reminders (`mirrorTeamTasks: true` by default).
 
 The watcher also **nudges the agent itself**: when the plaque had to be created or
 refreshed, a short context message goes into the agent's next step (through
 `agent.inject`, which never wakes an idle driver) with the current list and a
 request to keep it updated through `todo_write`. Reminders are rate-limited
-(`nudgeAfterSeconds`, 180 s by default) and appear in the journal as
-«nudged agent».
+(`nudgeAfterSeconds`, 180 s by default), capped per turn
+(`maxNudgesPerTurn: 2`), and a repeat in the same turn requires real progress — a
+finished step or a tool call. They appear in the journal as «nudged agent».
 
 Every nudge goes to a journal: time, session (title or short id), action, source
 of the wording, and item count. The «TODO watcher» panel in the left sidebar
-shows the latest 5 entries and refreshes every 5 seconds. The journal lives in
-memory and in `.nudges.json`, so it survives a restart.
+shows a compact **Resources & status** card (RSS with a colour dot, peak RSS,
+JS heap, `todos` projection badge, live agents and the durations of the last five
+turns) plus the latest 5 journal entries, refreshing every 5 seconds. The journal
+lives in memory and in `.nudges.json`, so it survives a restart.
 
 The plugin renders no panel of its own over the composer: it only writes
 `todo/write` in the same shape as the agent's `todo_write` tool. It adds no
@@ -43,9 +53,12 @@ session event types and never wakes an agent.
 
 - **The session model** (default): a one-off `ctx.llm` call on the same route as
   the session's main request (`session.requestHeader().config`), at most once per
-  60 seconds per session, with a 20 second timeout and a 400 token cap. The answer
-  must be strict JSON and is normalized (≤7 items, ≤120 characters each, no
-  duplicates, at most one `in_progress` when parallelism is off).
+  60 seconds per session, with a 20 second timeout and an 800 token cap. The input
+  is compact: the current request, the current list and the last five tool calls;
+  the prompt asks the model to keep existing wording verbatim and only change
+  statuses. The answer must be strict JSON (Markdown fences and a truncated tail
+  are salvaged) and is normalized (≤7 items, ≤120 characters each, no duplicates,
+  at most one `in_progress` when parallelism is off).
 - **Heuristic fallback**: if the model is unavailable, not configured, timed out,
   or answered garbage. Existing wording is kept and statuses follow progress; with
   no list at all, items come from the request lines.
@@ -71,13 +84,15 @@ applied at server start only.
     refreshSeconds: 60          # refresh a running turn this often (15–600)
     nudgeAgents: true           # remind the agent to keep the list current
     nudgeAfterSeconds: 180      # at most one reminder per agent per interval
+    maxNudgesPerTurn: 2         # hard cap per turn (1–10)
+    mirrorTeamTasks: true       # mirror the Shared tasks board into todo/write
     staleAfterMinutes: 10       # 0 — never treat an idle list as stale
     curator: llm                # llm | heuristic
     llmProvider: ''             # defaults to the session route
     llmModel: ''
     llmMinIntervalSeconds: 60
     llmTimeoutMs: 20000
-    llmMaxOutputTokens: 400
+    llmMaxOutputTokens: 800
     maxItems: 7
     allowParallelInProgress: true
     promoteCompletedOnTurnEnd: true
@@ -100,11 +115,11 @@ build, verification steps and market-submission checklist.
 ```bash
 npm run typecheck
 npm run build      # host: tsc → terser; client: Vite (loader wrapper)
-npm test           # tsc --noEmit + Vitest (81 tests)
+npm test           # tsc --noEmit + Vitest (116 tests)
 cargo run --quiet --manifest-path tools/xtask/Cargo.toml -- verify
 ```
 
-Sizes after minification: host ≈ 18.2 KB, client ≈ 6.4 KB.
+Sizes after minification: host ≈ 24.4 KB, client ≈ 10.0 KB.
 
 ## Interface languages
 

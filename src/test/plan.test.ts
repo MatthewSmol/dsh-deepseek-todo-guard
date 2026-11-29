@@ -3,11 +3,11 @@
  */
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
-import { planAction, sameTodos } from '../watch/plan.js'
+import { planAction, sameTodos, teamTodos } from '../watch/plan.js'
 import type { SessionView } from '../watch/types.js'
 
 const NOW = 1_800_000_000_000
-const options = { refreshSeconds: 60, staleAfterMinutes: 10, promoteOnTurnEnd: true }
+const options = { refreshSeconds: 60, staleAfterMinutes: 10, promoteOnTurnEnd: true, mirrorTeamTasks: true }
 
 /** Состояние сессии с разумными умолчаниями. */
 function view(overrides: Partial<SessionView> = {}): SessionView {
@@ -18,6 +18,14 @@ function view(overrides: Partial<SessionView> = {}): SessionView {
     writtenAt: NOW,
     turnOpen: true,
     stepStarted: true,
+    turnStartedAt: NOW - 30_000,
+    stepsDone: 0,
+    toolCallCount: 0,
+    lastWriteKey: null,
+    writtenByAgent: false,
+    teamTasks: [],
+    teamActiveThisTurn: false,
+    teamEnabled: true,
     userTexts: ['сделай задачу'],
     assistantTexts: [],
     toolNames: [],
@@ -132,4 +140,85 @@ test('sameTodos сравнивает содержимое и статусы', ()
   assert.equal(sameTodos(a, [{ content: 'a', status: 'pending' }]), false)
   assert.equal(sameTodos(null, []), true)
   assert.equal(sameTodos(null, a), false)
+})
+
+test('список агента не обновляется даже при просроченном refresh', () => {
+  const decision = planAction(view({
+    todos: [{ content: 'делаю', status: 'in_progress' }],
+    wroteThisTurn: true,
+    writtenByAgent: true,
+    writtenAt: NOW - 10 * 60_000,
+  }), NOW, options)
+  assert.equal(decision.action, 'none')
+  assert.match(decision.reason, /ведёт сам агент/)
+})
+
+test('закрытый ход: список агента можно закрыть, но не переписать', () => {
+  const decision = planAction(view({
+    todos: [{ content: 'делаю', status: 'in_progress' }],
+    wroteThisTurn: true,
+    writtenByAgent: true,
+    turnOpen: false,
+  }), NOW, options)
+  assert.equal(decision.action, 'promote')
+
+  const done = planAction(view({
+    todos: [{ content: 'готово', status: 'completed' }],
+    wroteThisTurn: true,
+    writtenByAgent: true,
+    turnOpen: false,
+  }), NOW, options)
+  assert.equal(done.action, 'none')
+})
+
+test('доска Shared tasks зеркалируется вместо списка от модели', () => {
+  const decision = planAction(view({
+    teamTasks: [{ id: 't1', subject: 'починить тесты', status: 'in_progress' }],
+  }), NOW, options)
+  assert.equal(decision.action, 'mirror')
+  assert.match(decision.reason, /Shared tasks/)
+})
+
+test('доска выключена или зеркалирование выключено — обычная логика', () => {
+  const disabledMode = planAction(view({
+    teamEnabled: false,
+    teamTasks: [{ id: 't1', subject: 'починить тесты', status: 'pending' }],
+  }), NOW, options)
+  assert.equal(disabledMode.action, 'create')
+
+  const disabledMirror = planAction(view({
+    teamTasks: [{ id: 't1', subject: 'починить тесты', status: 'pending' }],
+  }), NOW, { ...options, mirrorTeamTasks: false })
+  assert.equal(disabledMirror.action, 'create')
+})
+
+test('активность доски без задач — не плодим дублирующий список', () => {
+  const decision = planAction(view({ teamActiveThisTurn: true }), NOW, options)
+  assert.equal(decision.action, 'none')
+  assert.match(decision.reason, /доска Shared tasks/)
+})
+
+test('teamTodos: порядок, статусы и лимит задач', () => {
+  const items = teamTodos(view({
+    teamTasks: [
+      { id: 't1', subject: 'раз', status: 'completed' },
+      { id: 't2', subject: 'два', status: 'in_progress' },
+      { id: 't3', subject: 'три', status: 'pending' },
+    ],
+  }), 2)
+  assert.deepEqual(items, [
+    { content: 'раз', status: 'completed' },
+    { content: 'два', status: 'in_progress' },
+  ])
+})
+
+test('закрытый ход: доска Shared tasks сильнее закрытия списка агента', () => {
+  const decision = planAction(view({
+    todos: [{ content: 'делаю', status: 'in_progress' }],
+    wroteThisTurn: true,
+    writtenByAgent: true,
+    turnOpen: false,
+    teamTasks: [{ id: 't1', subject: 'доска', status: 'in_progress' }],
+  }), NOW, options)
+  assert.equal(decision.action, 'mirror')
 })

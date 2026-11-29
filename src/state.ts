@@ -15,6 +15,36 @@ import { randomUUID } from 'node:crypto'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createJournal, parseJournal, serializeJournal, type Journal, type NudgeRecord } from './journal.js'
+import type { WatchMetrics } from './route.js'
+
+/** Итог одного завершённого хода для карточки ресурсов. */
+export interface TurnStat {
+  /** Время завершения хода, мс эпохи. */
+  readonly at: number
+  /** Сессия, в которой прошёл ход. */
+  readonly sessionId: string
+  /** Название сессии, если оно известно. */
+  readonly title?: string
+  /** Длительность хода в секундах. */
+  readonly durationSec: number
+  /** Сколько правок списка сделал сторож за ход (напоминания не считаются). */
+  readonly edits: number
+}
+
+/** Счётчики напоминаний по одной сессии в одном ходе. */
+export interface NudgeCounter {
+  /** Номер хода, к которому относятся счётчики. */
+  readonly turn: number
+  /** Сколько напоминаний отправлено в этом ходе. */
+  readonly count: number
+  /** `step/end` на момент последнего напоминания. */
+  readonly stepEnds: number
+  /** `tool/call` на момент последнего напоминания. */
+  readonly toolCalls: number
+}
+
+/** Сколько последних ходов показывает панель. */
+export const MAX_TURNS = 5
 
 /** Общее состояние процесса. */
 export interface RuntimeState {
@@ -30,8 +60,22 @@ export interface RuntimeState {
   routeRegistered: boolean
   /** Подписи последних записей по сессиям: защита от дублей при двух таймерах. */
   readonly lastWritten: Map<string, string>
+  /** `seq` последней записи сторожа: точнее сигнатуры при совпавших списках. */
+  readonly lastWrittenSeq: Map<string, number>
+  /** В каком ходе сторож последний раз писал список по сессии. */
+  readonly lastWrittenTurn: Map<string, number>
   /** Когда агенту последний раз напоминали про список, мс эпохи. */
   readonly lastNudged: Map<string, number>
+  /** Счётчики напоминаний текущего хода по сессиям. */
+  readonly nudgeCounters: Map<string, NudgeCounter>
+  /** Сколько правок списка сторож сделал в текущем ходе по сессии. */
+  readonly turnEdits: Map<string, { readonly turn: number; readonly count: number }>
+  /** Пик RSS за время работы процесса, байты. */
+  peakRssBytes: number
+  /** Последние завершённые ходы, новые первыми. */
+  readonly turns: TurnStat[]
+  /** Снимок метрик для маршрута; обновляется каждой активацией плагина. */
+  metrics?: () => WatchMetrics
   /** Итог последней сверки записи с проекцией `todos` — попадает в маячок. */
   projection: 'ok' | 'missing' | 'pending'
 }
@@ -84,10 +128,40 @@ export function runtimeState(): RuntimeState {
     alivePath,
     routeRegistered: false,
     lastWritten: new Map(),
+    lastWrittenSeq: new Map(),
+    lastWrittenTurn: new Map(),
     lastNudged: new Map(),
+    nudgeCounters: new Map(),
+    turnEdits: new Map(),
+    peakRssBytes: 0,
+    turns: [],
     projection: 'pending',
   }
   return state
+}
+
+/**
+ * Запомнить пик RSS за время работы процесса.
+ * @param bytes - текущий RSS, байты.
+ * @returns пик RSS, байты.
+ */
+export function notePeakRss(bytes: number): number {
+  const shared = runtimeState()
+  if (Number.isFinite(bytes) && bytes > shared.peakRssBytes) shared.peakRssBytes = bytes
+  return shared.peakRssBytes
+}
+
+/**
+ * Добавить завершённый ход в историю панели.
+ * @param stat - итог хода.
+ */
+export function recordTurn(stat: TurnStat): void {
+  const shared = runtimeState()
+  const last = shared.turns[0]
+  // Повторный turn/end от двух активаций не должен давать две строки.
+  if (last !== undefined && last.sessionId === stat.sessionId && last.at === stat.at) return
+  shared.turns.unshift(stat)
+  if (shared.turns.length > MAX_TURNS) shared.turns.length = MAX_TURNS
 }
 
 /** Сбросить состояние и файлы — только для тестов. */

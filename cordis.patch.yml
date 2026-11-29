@@ -13,11 +13,13 @@
         refreshSeconds: 60
         nudgeAgents: true
         nudgeAfterSeconds: 180
+        maxNudgesPerTurn: 2
+        mirrorTeamTasks: true
         staleAfterMinutes: 10
         curator: llm
         llmMinIntervalSeconds: 60
         llmTimeoutMs: 20000
-        llmMaxOutputTokens: 400
+        llmMaxOutputTokens: 800
         maxItems: 7
         allowParallelInProgress: true
         promoteCompletedOnTurnEnd: true

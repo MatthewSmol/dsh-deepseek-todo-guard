@@ -13,6 +13,7 @@ const readJson = async (path: string): Promise<any> => JSON.parse(await readFile
 test('package.json: host-only пакет с патчем', async () => {
   const pkg = await readJson(join(root, 'package.json'))
   assert.equal(pkg.name, '@local/dsh-todo-watch')
+  assert.equal(pkg.version, '2.3.0')
   assert.equal(pkg.type, 'module')
   assert.equal(pkg.exports['.'], './dist/index.js')
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
@@ -21,7 +22,9 @@ test('package.json: host-only пакет с патчем', async () => {
   assert.equal(pkg.dsh.client.immediately, true)
   assert.deepEqual(pkg.dsh.client.inject, ['@deepseek-ai/dsh-client-locale'])
   assert.equal(pkg.exports['./client'], './dist/client.js')
-  assert.deepEqual(Object.keys(pkg.dependencies), ['@deepseek-ai/schemastery'])
+  // schemastery — peer-зависимость: хост DSH даёт её плагину.
+  assert.equal(pkg.dependencies, undefined)
+  assert.deepEqual(pkg.peerDependencies, { '@deepseek-ai/schemastery': '^3.19.0' })
   // Миграция на Vite + Vitest: старые tsc-в-dist.test и node --test не остаются.
   assert.match(pkg.scripts.test, /vitest run/)
   assert.doesNotMatch(pkg.scripts.test, /node --test/)
@@ -36,6 +39,10 @@ test('cordis.patch.yml: одна строка сторожа, без подме�
   assert.match(patch, /name: '@local\/dsh-todo-watch'/)
   assert.match(patch, /checkIntervalSeconds: 30/)
   assert.match(patch, /curator: llm/)
+  // Новые возможности 2.3.0 включены в строке плагина.
+  assert.match(patch, /maxNudgesPerTurn: 2/)
+  assert.match(patch, /mirrorTeamTasks: true/)
+  assert.match(patch, /llmMaxOutputTokens: 800/)
   // Пресет агента не переопределяем: чужая конфигурация ломала новые сессии.
   assert.doesNotMatch(patch, /preset-standard/)
   assert.doesNotMatch(patch, /dsh-tool-todo/)

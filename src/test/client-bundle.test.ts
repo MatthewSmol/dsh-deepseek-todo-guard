@@ -157,6 +157,31 @@ test('бандл: панель рисует заголовок и подзаго
   assert.match(text, /subtitle/)
 })
 
+test('бандл: индикатор памяти и карточка ресурсов', async () => {
+  const { exports } = await load()
+  assert.equal(exports.toneOf(100), 'green')
+  assert.equal(exports.toneOf(512), 'warn')
+  assert.equal(exports.toneOf(1024), 'warn')
+  assert.equal(exports.toneOf(1025), 'bad')
+  assert.equal(exports.toneOf(Number.NaN), 'green')
+
+  const tree = exports.ResourcesCard({
+    metrics: {
+      memory: { rssMb: 123.4, heapUsedMb: 10.1, heapTotalMb: 20.2, peakRssMb: 150.5 },
+      projection: { status: 'missing', agents: 2, curator: 'llm' },
+      turns: [{ sessionId: 's1', title: 'Сессия', durationSec: 12.3, edits: 2 }],
+    },
+    t: (key: string) => key,
+  })
+  const text = flatten(tree).join(' ')
+  assert.match(text, /ram: 123\.4 mb/)
+  assert.match(text, /peak 150\.5 mb/)
+  assert.match(text, /heap: 10\.1\/20\.2 mb/)
+  assert.match(text, /projectionMissing/)
+  assert.match(text, /2 agents/)
+  assert.match(text, /Сессия · 12\.3 secondsShort · 2 edits/)
+})
+
 test('бандл: иконка сайдбара — svg нужного размера', async () => {
   const { exports } = await load()
   const icon = exports.JournalIcon({ size: 20, active: false })

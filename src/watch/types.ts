@@ -17,7 +17,17 @@ export interface TodoItem {
 }
 
 /** Что нужно сделать со списком на этом тике. */
-export type PlanAction = 'create' | 'refresh' | 'promote' | 'none'
+export type PlanAction = 'create' | 'refresh' | 'promote' | 'mirror' | 'none'
+
+/** Одна задача общей доски Agent Teamwork, как её видит сторож. */
+export interface TeamTask {
+  /** Идентификатор задачи на доске. */
+  readonly id: string
+  /** Формулировка (`subject` доски). */
+  readonly subject: string
+  /** Статус без `deleted`: удалённые задачи в доску сторожа не попадают. */
+  readonly status: TodoStatus
+}
 
 /** Состояние сессии, восстановленное из её лога. */
 export interface SessionView {
@@ -33,6 +43,22 @@ export interface SessionView {
   readonly turnOpen: boolean
   /** Уже был `step/start` в текущем ходе (модель реально работает). */
   readonly stepStarted: boolean
+  /** Время последнего `turn/start`, мс эпохи (0 — неизвестно). */
+  readonly turnStartedAt: number
+  /** Завершённых шагов (`step/end`) в текущем ходе. */
+  readonly stepsDone: number
+  /** Вызовов инструментов (`tool/call`) в текущем ходе. */
+  readonly toolCallCount: number
+  /** Сигнатура последнего `todo/write` текущего хода (null — записей не было). */
+  readonly lastWriteKey: string | null
+  /** Последнюю запись в ходе сделал сам агент, а не сторож. */
+  readonly writtenByAgent: boolean
+  /** Актуальные (не удалённые) задачи доски Shared tasks. */
+  readonly teamTasks: readonly TeamTask[]
+  /** В текущем ходе была активность `team_task_*` (событие доски или вызов инструмента). */
+  readonly teamActiveThisTurn: boolean
+  /** Доска Shared tasks не выключена явным `team/mode {enabled:false}`. */
+  readonly teamEnabled: boolean
   /** Тексты пользователя в текущем ходе. */
   readonly userTexts: readonly string[]
   /** Тексты ассистента в текущем ходе. */

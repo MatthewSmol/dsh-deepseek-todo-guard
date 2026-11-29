@@ -47,7 +47,12 @@ export function nudgeText(todos: readonly TodoItem[], extra?: string): string {
 
 /**
  * Пора ли напоминать агенту.
- * @param options - настройки и отметки времени.
+ *
+ * Напоминание шлётся не чаще интервала и не больше `maxPerTurn` раз за ход.
+ * Повторное (в том же ходе) допустимо только после реального прогресса:
+ * завершённого шага `step/end` или вызова инструмента. Иначе однотипные
+ * сообщения копятся в контексте модели, ничего не меняя.
+ * @param options - настройки, счётчики хода и отметки времени.
  * @returns true, если напоминание нужно.
  */
 export function shouldNudge(options: {
@@ -61,9 +66,20 @@ export function shouldNudge(options: {
   readonly now: number
   /** Минимальный интервал между напоминаниями, мс. */
   readonly minIntervalMs: number
+  /** Сколько раз уже напоминали в этом ходе. */
+  readonly nudgesThisTurn: number
+  /** Потолок напоминаний на ход. */
+  readonly maxPerTurn: number
+  /** Завершённых шагов с прошлого напоминания. */
+  readonly stepEndsSince: number
+  /** Вызовов инструментов с прошлого напоминания. */
+  readonly toolCallsSince: number
 }): boolean {
-  if (!options.enabled) return false
-  if (!options.turnOpen) return false
+  if (!options.enabled || !options.turnOpen) return false
+  const max = Math.max(0, Math.trunc(options.maxPerTurn))
+  if (options.nudgesThisTurn >= max) return false
+  // Первое напоминание хода прогресса не требует: прошлого inject ещё не было.
+  if (options.nudgesThisTurn > 0 && options.stepEndsSince <= 0 && options.toolCallsSince <= 0) return false
   return options.now - options.lastNudgedAt >= options.minIntervalMs
 }
 

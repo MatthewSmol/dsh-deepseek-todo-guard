@@ -62,11 +62,25 @@ const DICTIONARIES = {
     create: 'создал список',
     refresh: 'обновил',
     promote: 'закрыл ход',
+    mirror: 'зеркалировал Shared tasks',
     nudge: 'напомнил агенту',
     model: 'модель',
     heuristic: 'эвристика',
     none: '—',
     items: 'задач',
+    resources: 'Ресурсы и статус',
+    ram: 'RAM',
+    heap: 'Heap',
+    mb: 'МБ',
+    peak: 'пик',
+    agents: 'агентов',
+    projectionOk: 'OK',
+    projectionMissing: 'Ошибка проекции',
+    projectionPending: 'нет данных',
+    turnsTitle: 'ходы',
+    secondsShort: 'с',
+    edits: 'правок',
+    noTurns: 'ещё не было завершённых ходов',
   },
   en: {
     title: 'TODO watcher',
@@ -78,11 +92,25 @@ const DICTIONARIES = {
     create: 'created list',
     refresh: 'refreshed',
     promote: 'closed turn',
+    mirror: 'mirrored shared tasks',
     nudge: 'nudged agent',
     model: 'model',
     heuristic: 'heuristic',
     none: '—',
     items: 'items',
+    resources: 'Resources & status',
+    ram: 'RAM',
+    heap: 'Heap',
+    mb: 'MB',
+    peak: 'peak',
+    agents: 'agents',
+    projectionOk: 'OK',
+    projectionMissing: 'Projection error',
+    projectionPending: 'no data',
+    turnsTitle: 'turns',
+    secondsShort: 's',
+    edits: 'edits',
+    noTurns: 'no completed turns yet',
   },
   zh: {
     title: 'TODO 守护',
@@ -94,11 +122,25 @@ const DICTIONARIES = {
     create: '创建清单',
     refresh: '更新清单',
     promote: '结束回合',
+    mirror: '已同步共享任务',
     nudge: '提醒了代理',
     model: '模型',
     heuristic: '启发式',
     none: '—',
     items: '项',
+    resources: '资源与状态',
+    ram: 'RAM',
+    heap: 'Heap',
+    mb: 'MB',
+    peak: '峰值',
+    agents: '个代理',
+    projectionOk: '正常',
+    projectionMissing: '投影错误',
+    projectionPending: '无数据',
+    turnsTitle: '回合',
+    secondsShort: '秒',
+    edits: '处修改',
+    noTurns: '尚无已完成的回合',
   },
 } as const
 
@@ -107,10 +149,34 @@ interface NudgeRecord {
   readonly at: number
   readonly sessionId: string
   readonly sessionTitle?: string
-  readonly action: 'create' | 'refresh' | 'promote'
+  readonly action: 'create' | 'refresh' | 'promote' | 'mirror'
   readonly source: 'model' | 'heuristic' | 'none'
   readonly items: number
   readonly reason: string
+}
+
+/** Итог одного завершённого хода. */
+interface TurnMetrics {
+  readonly sessionId: string
+  readonly title?: string
+  readonly durationSec: number
+  readonly edits: number
+}
+
+/** Метрики панели: память, проекция и последние ходы. */
+interface WatchMetrics {
+  readonly memory: {
+    readonly rssMb: number
+    readonly heapUsedMb: number
+    readonly heapTotalMb: number
+    readonly peakRssMb: number
+  }
+  readonly projection: {
+    readonly status: 'ok' | 'missing' | 'pending'
+    readonly agents: number
+    readonly curator: 'llm' | 'heuristic'
+  }
+  readonly turns: TurnMetrics[]
 }
 
 /** Тело ответа маршрута журнала. */
@@ -119,6 +185,7 @@ interface NudgePayload {
   readonly at: number
   readonly historySize: number
   readonly entries: NudgeRecord[]
+  readonly metrics?: WatchMetrics
 }
 
 /** Состояние панели. */
@@ -187,6 +254,18 @@ const STYLES = `
   background: var(--dsw-alias-bg-subtle); color: var(--dsw-alias-text-secondary); }
 .todo-watch-log__reason { grid-column: 2; font-size: 12px; color: var(--dsw-alias-text-tertiary); }
 .todo-watch-log__note { font-size: 13px; color: var(--dsw-alias-text-secondary); }
+.todo-watch-log__card { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px;
+  border: 1px solid var(--dsw-alias-border-subtle); border-radius: 10px; background: var(--dsw-alias-bg-subtle); font-size: 12px; }
+.todo-watch-log__cardhead { font-weight: 600; color: var(--dsw-alias-text-secondary); }
+.todo-watch-log__metrics { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center;
+  font-variant-numeric: tabular-nums; color: var(--dsw-alias-text-primary); }
+.todo-watch-log__metric { display: inline-flex; align-items: center; gap: 6px; }
+.todo-watch-log__dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.todo-watch-log__dot--green { background: #3fb950; }
+.todo-watch-log__dot--warn { background: #d29922; }
+.todo-watch-log__dot--bad { background: #f85149; }
+.todo-watch-log__turns { display: flex; flex-wrap: wrap; gap: 4px 10px; color: var(--dsw-alias-text-secondary); }
+.todo-watch-log__turn { font-variant-numeric: tabular-nums; }
 `
 
 /**
@@ -202,6 +281,51 @@ export function panelNote(
   if (state.loading) return '…'
   if (!state.online) return `${t('offline')}. ${t('offlineHint')}`
   return state.items === 0 ? t('empty') : null
+}
+
+/**
+ * Цвет индикатора памяти по RSS: зелёный < 512 МБ, жёлтый 512–1024 МБ,
+ * красный > 1024 МБ.
+ * @param rssMb - текущий RSS в мегабайтах.
+ * @returns класс тона.
+ */
+export function toneOf(rssMb: number): 'green' | 'warn' | 'bad' {
+  if (!Number.isFinite(rssMb) || rssMb < 512) return 'green'
+  return rssMb <= 1024 ? 'warn' : 'bad'
+}
+
+/**
+ * Карточка «Ресурсы и статус»: память, проекция, агенты и последние ходы.
+ * @param props - метрики маршрута и переводчик панели.
+ * @returns разметку карточки.
+ */
+export function ResourcesCard(props: { metrics: WatchMetrics; t: (key: string) => string }): any {
+  const { metrics, t } = props
+  const { memory, projection, turns } = metrics
+  const status = projection.status === 'ok'
+    ? t('projectionOk')
+    : projection.status === 'missing' ? t('projectionMissing') : t('projectionPending')
+  return createElement('section', { className: 'todo-watch-log__card' },
+    createElement('div', { className: 'todo-watch-log__cardhead' }, t('resources')),
+    createElement('div', { className: 'todo-watch-log__metrics' },
+      createElement('span', { className: 'todo-watch-log__metric' },
+        createElement('i', { className: `todo-watch-log__dot todo-watch-log__dot--${toneOf(memory.rssMb)}` }),
+        `${t('ram')}: ${memory.rssMb} ${t('mb')} (${t('peak')} ${memory.peakRssMb} ${t('mb')})`),
+      createElement('span', { className: 'todo-watch-log__metric' },
+        `${t('heap')}: ${memory.heapUsedMb}/${memory.heapTotalMb} ${t('mb')}`),
+      createElement('span', { className: 'todo-watch-log__tag' }, status),
+      createElement('span', { className: 'todo-watch-log__tag' }, `${projection.agents} ${t('agents')}`),
+    ),
+    createElement('div', { className: 'todo-watch-log__turns' },
+      createElement('span', { className: 'todo-watch-log__sub' }, t('turnsTitle')),
+      turns.length === 0
+        ? createElement('span', { className: 'todo-watch-log__turn' }, t('noTurns'))
+        : turns.slice(0, 5).map((turn, index) => createElement('span', {
+          key: `${turn.sessionId}-${index}`,
+          className: 'todo-watch-log__turn',
+        }, `${turn.title?.trim() || turn.sessionId.slice(0, 8)} · ${turn.durationSec.toFixed(1)} ${t('secondsShort')} · ${turn.edits} ${t('edits')}`)),
+    ),
+  )
 }
 
 /**
@@ -257,6 +381,9 @@ export function JournalPanel(props: { t?: (key: string) => string }): any {
           ? t('subtitle')
           : `${t('subtitle')} · ${payload.entries.length}/${payload.historySize ?? rows.length} · ${t('updated')} ${secondsAgo(payload.at, Date.now())} с`),
     ),
+    payload?.metrics !== undefined
+      ? createElement(ResourcesCard, { metrics: payload.metrics, t })
+      : null,
     panelNote({ loading, online, items: rows.length }, t) !== null
       ? createElement('div', { className: 'todo-watch-log__note' },
         panelNote({ loading, online, items: rows.length }, t))

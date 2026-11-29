@@ -2,9 +2,9 @@
  * Регрессия: реестр агентов DSH — `AgentRegistry` с `list()`, без итератора.
  * Раньше обход `Array.from(ctx.agents)` давал пустой список, и сторож молчал.
  */
-import { test } from 'vitest'
+import { test, vi } from 'vitest'
 import assert from 'node:assert/strict'
-import { apply, listAgents } from '../index.js'
+import { apply, listAgents, resolveSettings } from '../index.js'
 import { resetRuntimeStateForTests, runtimeState } from '../state.js'
 
 /** Агент с минимальным лицом и записывающим логом. */
@@ -15,6 +15,7 @@ function fakeAgent(seed: readonly any[], id = 'session-1') {
   const events = [...seed]
   return {
     appended,
+    events,
     agent: {
       id,
       status: 'running' as const,
@@ -25,7 +26,9 @@ function fakeAgent(seed: readonly any[], id = 'session-1') {
         snapshotEvents: () => events,
         append: (type: string, data: any) => {
           appended.push({ type, data })
-          events.push({ type, seq: events.length + 1, time: Date.now(), data })
+          const entry = { type, seq: events.length + 1, time: Date.now(), data }
+          events.push(entry)
+          return entry
         },
       },
     },
@@ -46,6 +49,29 @@ async function tick(ctx: any, config: any = {}): Promise<void> {
     await new Promise(resolve => setTimeout(resolve, 60))
   } finally {
     globalThis.setInterval = realSetInterval
+  }
+}
+
+/**
+ * Запустить сторожа один раз и вернуть функцию одного тика: нужна сценариям,
+ * где между тиками меняются время, лог и счётчики.
+ * @param ctx - подставной контекст.
+ * @param config - конфигурация строки.
+ * @returns функция одного тика.
+ */
+function start(ctx: any, config: any = {}): () => Promise<void> {
+  const timers: Array<() => void> = []
+  const realSetInterval = globalThis.setInterval
+  globalThis.setInterval = ((fn: () => void) => { timers.push(fn); return 0 }) as any
+  resetRuntimeStateForTests()
+  try {
+    apply(ctx, { checkIntervalSeconds: 5, ...config })
+  } finally {
+    globalThis.setInterval = realSetInterval
+  }
+  return async () => {
+    timers[0]?.()
+    await new Promise(resolve => setTimeout(resolve, 60))
   }
 }
 
@@ -273,4 +299,282 @@ test('модель недоступна — список всё равно по�
   const { appended, agent } = fakeAgent(eventsWithTurn)
   await tick(fakeContext({ list: () => [agent] }, { llm: undefined }))
   assert.equal(appended.length, 1)
+})
+
+test('настройки: 800 токенов, лимит напоминаний и зеркалирование по умолчанию', () => {
+  const settings = resolveSettings({})
+  assert.equal(settings.llmMaxOutputTokens, 800)
+  assert.equal(settings.maxNudgesPerTurn, 2)
+  assert.equal(settings.mirrorTeamTasks, true)
+})
+
+test('список агента не перезаписывается на просроченном refresh', async () => {
+  const now = Date.now()
+  const { appended, agent } = fakeAgent([
+    { type: 'turn/start', seq: 1, time: now - 120_000, data: { turn: 1 } },
+    { type: 'user/message', seq: 2, data: { content: [{ type: 'text', text: 'сделай' }] } },
+    {
+      type: 'todo/write',
+      seq: 3,
+      time: now - 90_000,
+      data: { todos: [{ content: 'мой план', status: 'in_progress' }] },
+    },
+    { type: 'step/start', seq: 4, data: { turn: 1, step: 1 } },
+  ])
+  await tick(fakeContext({ list: () => [agent] }))
+  assert.equal(appended.length, 0)
+})
+
+test('Shared tasks зеркалируются без LLM и без напоминаний', async () => {
+  const now = Date.now()
+  const { appended, agent } = fakeAgent([
+    { type: 'turn/start', seq: 1, time: now, data: { turn: 1 } },
+    { type: 'user/message', seq: 2, data: { content: [{ type: 'text', text: 'сделай' }] } },
+    { type: 'tool/call', seq: 3, time: now, data: { turn: 1, step: 1, name: 'team_task_create', arguments: '{}' } },
+    {
+      type: 'team/task',
+      seq: 4,
+      time: now,
+      data: {
+        version: 2,
+        teamId: 'team',
+        task: {
+          id: 't1', revision: 1, subject: 'починить тесты', status: 'in_progress', blockedBy: [], writeScopes: [],
+        },
+      },
+    },
+  ])
+  const injected: any[] = []
+  ;(agent as any).inject = (message: any) => { injected.push(message) }
+  let llmCalls = 0
+  const ctx: any = fakeContext({ list: () => [agent] })
+  ctx.get = (name: string) => name === 'llm'
+    ? { prepareCall: () => { llmCalls += 1; throw new Error('LLM не должен вызываться') } }
+    : undefined
+
+  await tick(ctx)
+
+  assert.equal(llmCalls, 0)
+  assert.equal(injected.length, 0)
+  assert.equal(appended.length, 1)
+  assert.deepEqual(appended[0]?.data.todos, [{ content: 'починить тесты', status: 'in_progress' }])
+  const { readFile } = await import('node:fs/promises')
+  const journal = JSON.parse(await readFile(runtimeState().journalPath, 'utf8'))
+  assert.equal(journal.entries[0].action, 'mirror')
+})
+
+test('mirrorTeamTasks: false — доска игнорируется, работает обычный путь', async () => {
+  const now = Date.now()
+  const { appended, agent } = fakeAgent([
+    { type: 'turn/start', seq: 1, time: now, data: { turn: 1 } },
+    { type: 'user/message', seq: 2, data: { content: [{ type: 'text', text: 'сделай отчёт' }] } },
+    { type: 'tool/call', seq: 3, time: now, data: { turn: 1, step: 1, name: 'team_task_create', arguments: '{}' } },
+    {
+      type: 'team/task',
+      seq: 4,
+      time: now,
+      data: {
+        version: 2,
+        teamId: 'team',
+        task: {
+          id: 't1', revision: 1, subject: 'починить тесты', status: 'pending', blockedBy: [], writeScopes: [],
+        },
+      },
+    },
+  ])
+  await tick(fakeContext({ list: () => [agent] }), { mirrorTeamTasks: false })
+  assert.equal(appended.length, 1)
+  assert.notEqual(appended[0]?.data.todos[0]?.content, 'починить тесты')
+})
+
+test('напоминания: лимит за ход и требование прогресса', async () => {
+  const base = Date.now()
+  const spy = vi.spyOn(Date, 'now').mockReturnValue(base)
+  const { appended, events, agent } = fakeAgent([
+    { type: 'turn/start', seq: 1, time: base, data: { turn: 1 } },
+    { type: 'user/message', seq: 2, data: { content: [{ type: 'text', text: 'сделай' }] } },
+    { type: 'step/start', seq: 3, data: { turn: 1, step: 1 } },
+  ])
+  const injected: any[] = []
+  ;(agent as any).inject = (message: any) => { injected.push(message) }
+  let calls = 0
+  const ctx: any = fakeContext({ list: () => [agent] })
+  ctx.get = (name: string) => name === 'llm'
+    ? {
+        prepareCall: async () => ({
+          config: {},
+          stream: async function* () {
+            calls += 1
+            yield {
+              type: 'text-delta',
+              text: JSON.stringify({ todos: [{ content: `шаг ${calls}`, status: 'in_progress' }] }),
+            }
+            yield { type: 'finish' }
+          },
+        }),
+      }
+    : undefined
+  const tickOnce = start(ctx, {
+    curator: 'llm',
+    refreshSeconds: 60,
+    llmMinIntervalSeconds: 10,
+    nudgeAfterSeconds: 60,
+    maxNudgesPerTurn: 2,
+  })
+
+  try {
+    await tickOnce() // список 1 + напоминание 1
+    assert.equal(injected.length, 1)
+
+    spy.mockReturnValue(base + 61_000)
+    await tickOnce() // список 2, но прогресса нет — напоминание не шлётся
+    assert.equal(injected.length, 1)
+
+    events.push({ type: 'step/end', seq: 10, time: base + 61_500, data: { turn: 1, step: 1 } })
+    spy.mockReturnValue(base + 122_000)
+    await tickOnce() // список 3 + напоминание 2 после step/end
+    assert.equal(injected.length, 2)
+
+    spy.mockReturnValue(base + 183_000)
+    await tickOnce() // список 4, но потолок 2 за ход
+    assert.equal(injected.length, 2)
+    assert.equal(appended.length, 4)
+  } finally {
+    spy.mockRestore()
+  }
+})
+
+test('метрики: ход, правки и ответ маршрута', async () => {
+  const t0 = Date.now()
+  const listeners: Array<(session: any, event: any) => void> = []
+  const routes: any[] = []
+  const { appended, agent } = fakeAgent([
+    { type: 'turn/start', seq: 1, time: t0, data: { turn: 1 } },
+    { type: 'session/title', seq: 2, data: { title: 'Сессия' } },
+    { type: 'user/message', seq: 3, data: { content: [{ type: 'text', text: 'сделай' }] } },
+    { type: 'step/start', seq: 4, data: { turn: 1, step: 1 } },
+  ])
+  let lastTodos: any = null
+  const originalAppend = agent.session.append
+  ;(agent.session as any).append = (type: string, data: any): any => {
+    if (type === 'todo/write') lastTodos = data.todos
+    return originalAppend(type, data)
+  }
+  const ctx: any = {
+    agents: { list: () => [agent] },
+    logger: { warn() {}, error() {}, info() {} },
+    on: (name: string, listener: any) => {
+      if (name === 'session/event') listeners.push(listener)
+      return () => {}
+    },
+    effect: (create: () => () => void) => create(),
+    inject: (names: string[], callback: (inner: any) => void): (() => void) => {
+      if (!names.includes('webServer')) return () => {}
+      callback({
+        webServer: { register: (route: any) => { routes.push(route); return () => {} } },
+        on: () => () => {},
+        effect: (create: () => () => void) => create(),
+      })
+      return () => {}
+    },
+    get: (name: string) => name === 'sessionProjections' ? { stateOf: () => lastTodos } : undefined,
+  }
+  const timers: Array<() => void> = []
+  const realSetInterval = globalThis.setInterval
+  globalThis.setInterval = ((fn: () => void) => { timers.push(fn); return 0 }) as any
+  resetRuntimeStateForTests()
+  try {
+    apply(ctx, { checkIntervalSeconds: 5, nudgeAgents: false })
+  } finally {
+    globalThis.setInterval = realSetInterval
+  }
+
+  timers[0]?.()
+  await new Promise(resolve => setTimeout(resolve, 60))
+  assert.equal(appended.length, 1)
+  assert.equal(routes.length, 1)
+
+  const endedAt = t0 + 5000
+  for (const listener of listeners) {
+    listener(agent.session, { type: 'turn/end', time: endedAt, data: { turn: 1, reason: 'done' } })
+  }
+  assert.equal(appended.length, 2, 'promote пишет закрытый список')
+  assert.equal(appended[1]?.data.todos[0]?.status, 'completed')
+
+  const request = new Request('http://127.0.0.1/todo-watch/nudges', {
+    headers: { 'x-todo-watch-token': runtimeState().pageToken },
+  })
+  const response = await routes[0]!.resource(request)
+  assert.equal(response.status, 200)
+  const payload = await response.json() as any
+  assert.equal(payload.metrics.projection.status, 'ok')
+  assert.equal(payload.metrics.projection.agents, 1)
+  assert.equal(payload.metrics.projection.curator, 'llm')
+  assert.equal(payload.metrics.turns.length, 1)
+  assert.equal(payload.metrics.turns[0].sessionId, 'session-1')
+  assert.equal(payload.metrics.turns[0].title, 'Сессия')
+  assert.equal(payload.metrics.turns[0].durationSec, 5)
+  assert.equal(payload.metrics.turns[0].edits, 2)
+  assert.ok(payload.metrics.memory.rssMb > 0)
+  assert.ok(payload.metrics.memory.peakRssMb > 0)
+})
+
+test('ответ модели не перезаписывает список, записанный агентом во время вызова', async () => {
+  const now = Date.now()
+  const { appended, events, agent } = fakeAgent([
+    { type: 'turn/start', seq: 1, time: now, data: { turn: 1 } },
+    { type: 'user/message', seq: 2, data: { content: [{ type: 'text', text: 'сделай' }] } },
+    { type: 'step/start', seq: 3, data: { turn: 1, step: 1 } },
+  ])
+  const ctx: any = fakeContext({ list: () => [agent] })
+  ctx.get = (name: string) => name === 'llm'
+    ? {
+        prepareCall: async () => ({
+          config: {},
+          stream: async function* () {
+            // Пока модель отвечает, агент сам записал список в этом ходе.
+            events.push({
+              type: 'todo/write',
+              seq: 10,
+              time: Date.now(),
+              data: { todos: [{ content: 'мой план', status: 'in_progress' }] },
+            })
+            yield { type: 'text-delta', text: '{"todos":[{"content":"чужой план","status":"in_progress"}]}' }
+            yield { type: 'finish' }
+          },
+        }),
+      }
+    : undefined
+
+  await tick(ctx)
+  assert.equal(appended.length, 0)
+})
+
+test('сбой модели не даёт эвристике перетереть запись агента', async () => {
+  const now = Date.now()
+  const { appended, events, agent } = fakeAgent([
+    { type: 'turn/start', seq: 1, time: now, data: { turn: 1 } },
+    { type: 'user/message', seq: 2, data: { content: [{ type: 'text', text: 'сделай' }] } },
+    { type: 'step/start', seq: 3, data: { turn: 1, step: 1 } },
+  ])
+  const ctx: any = fakeContext({ list: () => [agent] })
+  ctx.get = (name: string) => name === 'llm'
+    ? {
+        prepareCall: async () => ({
+          config: {},
+          stream: async function* () {
+            events.push({
+              type: 'todo/write',
+              seq: 10,
+              time: Date.now(),
+              data: { todos: [{ content: 'мой план', status: 'in_progress' }] },
+            })
+            throw new Error('модель оборвалась')
+          },
+        }),
+      }
+    : undefined
+
+  await tick(ctx)
+  assert.equal(appended.length, 0)
 })

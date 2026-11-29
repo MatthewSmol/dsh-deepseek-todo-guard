@@ -29,7 +29,114 @@ function stripFence(text: string): string {
 }
 
 /**
- * Вытащить первый JSON-объект из ответа модели.
+ * Вырезать первый сбалансированный JSON-объект, не заглядывая внутрь строк.
+ * @param text - ответ модели.
+ * @returns объект целиком или null, если он не закрыт.
+ */
+function balancedObject(text: string): string | null {
+  const start = text.indexOf('{')
+  if (start === -1) return null
+  let depth = 0
+  let inString = false
+  let escaped = false
+  for (let index = start; index < text.length; index += 1) {
+    const char = text[index]!
+    if (inString) {
+      if (escaped) escaped = false
+      else if (char === '\\') escaped = true
+      else if (char === '"') inString = false
+      continue
+    }
+    if (char === '"') {
+      inString = true
+    } else if (char === '{' || char === '[') {
+      depth += 1
+    } else if (char === '}' || char === ']') {
+      depth -= 1
+      if (depth === 0) return text.slice(start, index + 1)
+      if (depth < 0) return null
+    }
+  }
+  return null
+}
+
+/**
+ * Достроить закрывающие скобки для префикса JSON.
+ * @param text - префикс ответа.
+ * @returns строка закрывающих скобок или null, если префикс не восстановим.
+ */
+function missingClosers(text: string): string | null {
+  const stack: string[] = []
+  let inString = false
+  let escaped = false
+  for (const char of text) {
+    if (inString) {
+      if (escaped) escaped = false
+      else if (char === '\\') escaped = true
+      else if (char === '"') inString = false
+      continue
+    }
+    if (char === '"') {
+      inString = true
+    } else if (char === '{' || char === '[') {
+      stack.push(char)
+    } else if (char === '}' || char === ']') {
+      const open = stack.pop()
+      if (open === undefined) return null
+      if ((char === '}' && open !== '{') || (char === ']' && open !== '[')) return null
+    }
+  }
+  if (inString) return null
+  return stack.reverse().map(open => (open === '{' ? '}' : ']')).join('')
+}
+
+/**
+ * Спасти обрезанный ответ: оставить последний полностью записанный элемент
+ * массива `todos` и закрыть контейнеры. Это лучше, чем потерять весь список
+ * из-за одного недописанного символа.
+ * @param text - ответ модели.
+ * @returns разобранный объект или null.
+ */
+function repairTruncated(text: string): unknown | null {
+  const start = text.indexOf('{')
+  if (start === -1) return null
+  const body = text.slice(start)
+  const ends: number[] = []
+  const stack: string[] = []
+  let inString = false
+  let escaped = false
+  for (let index = 0; index < body.length; index += 1) {
+    const char = body[index]!
+    if (inString) {
+      if (escaped) escaped = false
+      else if (char === '\\') escaped = true
+      else if (char === '"') inString = false
+      continue
+    }
+    if (char === '"') {
+      inString = true
+    } else if (char === '{' || char === '[') {
+      stack.push(char)
+    } else if (char === '}' || char === ']') {
+      const open = stack.pop()
+      if (open === undefined) return null
+      if ((char === '}' && open !== '{') || (char === ']' && open !== '[')) return null
+      ends.push(index + 1)
+    }
+  }
+  for (let cursor = ends.length - 1; cursor >= 0; cursor -= 1) {
+    const head = body.slice(0, ends[cursor]!)
+    const closers = missingClosers(head)
+    if (closers === null || closers === '') continue
+    try {
+      return JSON.parse(head + closers)
+    } catch { /* пробуем более короткий префикс */ }
+  }
+  return null
+}
+
+/**
+ * Вытащить первый JSON-объект из ответа модели, в том числе обрезанный.
  * @param text - сырой ответ.
  * @returns разобранный объект или null.
  */
@@ -39,14 +146,13 @@ export function parsePayload(text: string): unknown {
     return JSON.parse(body)
   } catch {
     // Модель могла добавить пояснение до или после JSON: берём первую пару скобок.
-    const start = body.indexOf('{')
-    const end = body.lastIndexOf('}')
-    if (start === -1 || end <= start) return null
-    try {
-      return JSON.parse(body.slice(start, end + 1))
-    } catch {
-      return null
+    const balanced = balancedObject(body)
+    if (balanced !== null) {
+      try {
+        return JSON.parse(balanced)
+      } catch { /* ответ обрезан — пробуем восстановить ниже */ }
     }
+    return repairTruncated(body)
   }
 }
 
@@ -89,7 +195,9 @@ export function normalizeTodos(
 }
 
 /**
- * Строка запроса для модели: только факты хода, без всей истории.
+ * Компактный контекст хода для модели: запрос, текущий список и последние
+ * вызовы инструментов. Тексты ассистента и выводы инструментов не передаются —
+ * они раздувают вход и провоцируют переписывание формулировок.
  * @param view - состояние сессии.
  * @param turnOpen - идёт ли ход.
  * @returns JSON-строкой, чтобы кавычки в тексте не ломали разметку подсказки.
@@ -105,9 +213,8 @@ export function frameInput(view: {
     turn: view.turn,
     turn_open: turnOpen,
     request: view.userTexts.join('\n').slice(0, 3000),
-    assistant: view.assistantTexts.join('\n').slice(0, 1500),
-    tools: view.toolNames.slice(-15),
     current_list: view.todos ?? [],
+    tools: view.toolNames.slice(-5),
   }
   return JSON.stringify(payload)
 }
@@ -118,7 +225,8 @@ export function systemPrompt(options: { maxItems: number; allowParallel: boolean
     'Ты ведёшь список задач текущего раунда работы агента-программиста. Этот список виден человеку над полем ввода.',
     'Верни ТОЛЬКО JSON-объект вида {"todos":[{"content":"…","status":"pending|in_progress|completed"}]}, без пояснений и Markdown.',
     `Пунктов от 1 до ${options.maxItems}; content — короткая императивная строка (до 120 символов) на языке запроса человека.`,
-    'Опирайся на запрос, уже сделанные вызовы инструментов и тексты ассистента: что уже сделано — completed, что делается сейчас — in_progress, что осталось — pending.',
+    'Опирайся на запрос и последние вызовы инструментов: что уже сделано — completed, что делается сейчас — in_progress, что осталось — pending.',
+    'Если пункт уже есть в current_list — сохрани его формулировку дословно и измени только статус; новые пункты добавляй только на новую работу.',
     options.allowParallel
       ? 'В in_progress может быть несколько задач, если работа идёт параллельно.'
       : 'В in_progress не больше одной задачи.',

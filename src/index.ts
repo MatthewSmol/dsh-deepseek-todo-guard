@@ -22,12 +22,19 @@ import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { frameInput, normalizeTodos, parsePayload, systemPrompt } from './watch/curator.js'
 import { heuristicTodos } from './watch/heuristic.js'
-import { planAction, sameTodos } from './watch/plan.js'
+import { planAction, sameTodos, teamTodos } from './watch/plan.js'
 import type { NudgeRecord } from './journal.js'
-import { runtimeState } from './state.js'
+import { notePeakRss, recordTurn, runtimeState } from './state.js'
 import { nudgeMessage, shouldNudge } from './nudge.js'
-import { journalResponse, NUDGES_PATH, PAGE_GLOBAL } from './route.js'
-import { readView } from './watch/read.js'
+import {
+  buildMetrics,
+  emptyMetrics,
+  journalResponse,
+  NUDGES_PATH,
+  PAGE_GLOBAL,
+  type WatchMetrics,
+} from './route.js'
+import { readView, todoKey } from './watch/read.js'
 import type { SessionView, TodoItem } from './watch/types.js'
 
 /** Имя плагина и строка патча. */
@@ -49,6 +56,10 @@ export interface Config {
   nudgeAgents?: boolean
   /** Не чаще одного напоминания агенту за столько секунд (60–3600). */
   nudgeAfterSeconds?: number
+  /** Потолок напоминаний за один ход (1–10). */
+  maxNudgesPerTurn?: number
+  /** Зеркалировать доску Shared tasks в список вместо вызова модели. */
+  mirrorTeamTasks?: boolean
   /** Считать список устаревшим через столько минут простоя (0 — не считать). */
   staleAfterMinutes?: number
   /** Источник формулировок: модель сессии или эвристика. */
@@ -81,13 +92,15 @@ export const Config = Schema.object<Config>({
   refreshSeconds: Schema.number().min(15).max(600).default(60),
   nudgeAgents: Schema.boolean().default(true),
   nudgeAfterSeconds: Schema.number().min(60).max(3600).default(180),
+  maxNudgesPerTurn: Schema.number().min(1).max(10).default(2),
+  mirrorTeamTasks: Schema.boolean().default(true),
   staleAfterMinutes: Schema.number().min(0).max(600).default(10),
   curator: Schema.string().default('llm'),
   llmProvider: Schema.string(),
   llmModel: Schema.string(),
   llmMinIntervalSeconds: Schema.number().min(10).max(3600).default(60),
   llmTimeoutMs: Schema.number().min(1000).max(120000).default(20000),
-  llmMaxOutputTokens: Schema.number().min(64).max(2000).default(400),
+  llmMaxOutputTokens: Schema.number().min(64).max(2000).default(800),
   maxItems: Schema.number().min(1).max(12).default(7),
   allowParallelInProgress: Schema.boolean().default(true),
   promoteCompletedOnTurnEnd: Schema.boolean().default(true),
@@ -101,6 +114,8 @@ export interface Settings {
   readonly refreshSeconds: number
   readonly nudgeAgents: boolean
   readonly nudgeAfterMs: number
+  readonly maxNudgesPerTurn: number
+  readonly mirrorTeamTasks: boolean
   readonly staleAfterMinutes: number
   readonly curator: CuratorMode
   readonly llmProvider?: string
@@ -139,12 +154,14 @@ export function resolveSettings(config: Config = {}): Settings {
     refreshSeconds: int(config.refreshSeconds, 15, 600, 60),
     nudgeAgents: bool(config.nudgeAgents, true),
     nudgeAfterMs: int(config.nudgeAfterSeconds, 60, 3600, 180) * 1000,
+    maxNudgesPerTurn: int(config.maxNudgesPerTurn, 1, 10, 2),
+    mirrorTeamTasks: bool(config.mirrorTeamTasks, true),
     staleAfterMinutes: int(config.staleAfterMinutes, 0, 600, 10),
     curator: config.curator === 'heuristic' ? 'heuristic' : 'llm',
     ...provider !== undefined && model !== undefined ? { llmProvider: provider, llmModel: model } : {},
     llmMinIntervalMs: int(config.llmMinIntervalSeconds, 10, 3600, 60) * 1000,
     llmTimeoutMs: int(config.llmTimeoutMs, 1000, 120_000, 20_000),
-    llmMaxOutputTokens: int(config.llmMaxOutputTokens, 64, 2000, 400),
+    llmMaxOutputTokens: int(config.llmMaxOutputTokens, 64, 2000, 800),
     maxItems: int(config.maxItems, 1, 12, 7),
     allowParallel: bool(config.allowParallelInProgress, true),
     promoteOnTurnEnd: bool(config.promoteCompletedOnTurnEnd, true),
@@ -204,7 +221,33 @@ export function apply(ctx: Context, config: Config = {}): void {
   // процессе не должна создавать вторую копию с пустым журналом.
   const shared = runtimeState()
   const journal = shared.journal
-  const keyOf = (todos: readonly TodoItem[]): string => JSON.stringify(todos.map(item => [item.content, item.status]))
+
+  /** Сколько живых агентов видит реестр; ошибка не должна ломать метрики. */
+  const agentCount = (): number => {
+    try {
+      return listAgents(ctx.agents).length
+    } catch {
+      return 0
+    }
+  }
+
+  /**
+   * Свежий снимок метрик для панели. Каждая активация обновляет провайдер,
+   * поэтому маршрут, зарегистрированный однажды, не держит устаревший контекст.
+   * @returns память, статус проекции, агенты, куратор и последние ходы.
+   */
+  const metricsSnapshot = (): WatchMetrics => {
+    const memory = process.memoryUsage()
+    return buildMetrics({
+      memory,
+      peakRssBytes: notePeakRss(memory.rss),
+      projection: shared.projection,
+      agents: agentCount(),
+      curator: settings.curator,
+      turns: shared.turns,
+    })
+  }
+  shared.metrics = metricsSnapshot
 
   /**
    * Маячок: короткая запись в файл рядом с пакетом. Нужен, чтобы отличать
@@ -244,6 +287,8 @@ export function apply(ctx: Context, config: Config = {}): void {
    * @param action - что именно делает сторож.
    * @param source - кто дал формулировки.
    * @param reason - короткая причина для панели.
+   * @param options - `force` пишет даже совпавший список (новая проекция хода),
+   *   `nudge: false` запрещает напоминание.
    */
   const writeTodos = (
     agent: AgentFace,
@@ -252,14 +297,19 @@ export function apply(ctx: Context, config: Config = {}): void {
     action: NudgeRecord['action'],
     source: NudgeRecord['source'],
     reason: string,
+    options: { force?: boolean; nudge?: boolean } = {},
   ): void => {
     if (todos.length === 0) return
-    if (sameTodos(view.todos, todos)) return
-    const signature = keyOf(todos)
-    if (shared.lastWritten.get(agent.id) === signature) return
-    agent.session.append('todo/write', {
+    const signature = todoKey(todos)
+    // force разрешён не больше одного раза за ход: два таймера и реакция на
+    // turn/start не должны дать две одинаковые записи.
+    const force = options.force === true && shared.lastWrittenTurn.get(agent.id) !== view.turn
+    if (!force && sameTodos(view.todos, todos)) return
+    if (!force && shared.lastWritten.get(agent.id) === signature) return
+    const written = agent.session.append('todo/write', {
       todos: todos.map(item => ({ content: item.content, status: item.status })),
-    })
+    }) as { readonly seq?: number } | undefined
+    if (typeof written?.seq === 'number') shared.lastWrittenSeq.set(agent.id, written.seq)
     journal.push({
       at: Date.now(),
       sessionId: agent.id,
@@ -270,22 +320,47 @@ export function apply(ctx: Context, config: Config = {}): void {
       reason,
     })
     shared.lastWritten.set(agent.id, signature)
+    shared.lastWrittenTurn.set(agent.id, view.turn)
+    // Точный счётчик правок хода: журнал ограничен 50 записями и на длинном
+    // ходе может потерять ранние правки.
+    const turnEdits = shared.turnEdits.get(agent.id)
+    shared.turnEdits.set(agent.id, {
+      turn: view.turn,
+      count: (turnEdits?.turn === view.turn ? turnEdits.count : 0) + 1,
+    })
 
     // Напоминание агенту: список ведёт сторож, но поддерживать его должен сам
     // агент. `inject` кладёт контекст в следующий шаг и не будит драйвер.
     const now = Date.now()
-    if (action !== 'promote' && shouldNudge({
+    const counter = shared.nudgeCounters.get(agent.id)
+    const inTurn = counter !== undefined && counter.turn === view.turn
+    const nudgesThisTurn = inTurn ? counter.count : 0
+    const stepEndsSince = inTurn ? Math.max(0, view.stepsDone - counter.stepEnds) : view.stepsDone
+    const toolCallsSince = inTurn
+      ? Math.max(0, view.toolCallCount - counter.toolCalls)
+      : view.toolCallCount
+    if (options.nudge !== false && action !== 'promote' && shouldNudge({
       enabled: settings.nudgeAgents,
       turnOpen: view.turnOpen,
       lastNudgedAt: shared.lastNudged.get(agent.id) ?? 0,
       now,
       minIntervalMs: settings.nudgeAfterMs,
+      nudgesThisTurn,
+      maxPerTurn: settings.maxNudgesPerTurn,
+      stepEndsSince,
+      toolCallsSince,
     })) {
       try {
         const target = agent as unknown as { inject?: (message: Record<string, unknown>) => void }
         if (typeof target.inject === 'function') {
           target.inject(nudgeMessage(todos, reason))
           shared.lastNudged.set(agent.id, now)
+          shared.nudgeCounters.set(agent.id, {
+            turn: view.turn,
+            count: nudgesThisTurn + 1,
+            stepEnds: view.stepsDone,
+            toolCalls: view.toolCallCount,
+          })
           journal.push({
             at: now,
             sessionId: agent.id,
@@ -308,7 +383,9 @@ export function apply(ctx: Context, config: Config = {}): void {
       const state = typeof projections?.stateOf === 'function'
         ? projections.stateOf(agent.session, 'todos')
         : undefined
-      shared.projection = Array.isArray(state) && keyOf(state as TodoItem[]) === signature ? 'ok' : 'missing'
+      shared.projection = todoKey(Array.isArray(state) ? state as TodoItem[] : null) === signature
+        ? 'ok'
+        : 'missing'
     } catch {
       shared.projection = 'missing'
     }
@@ -363,20 +440,51 @@ export function apply(ctx: Context, config: Config = {}): void {
   const service = async (agent: AgentFace): Promise<void> => {
     const track = trackOf(agent.id)
     if (!settings.includeSubagents && agent.session?.header?.origin === 'subagent') return
-    const view = readView(agent.session)
+    const view = readView(agent.session, shared.lastWritten.get(agent.id), shared.lastWrittenSeq.get(agent.id))
     if (view === null) return
     const decision = planAction(view, Date.now(), {
       refreshSeconds: settings.refreshSeconds,
       staleAfterMinutes: settings.staleAfterMinutes,
       promoteOnTurnEnd: settings.promoteOnTurnEnd,
+      mirrorTeamTasks: settings.mirrorTeamTasks,
     })
     if (decision.action === 'none') return
+    // Проекция `todos` обнуляется на turn/start: список прошлого хода надо
+    // записать заново, даже если содержимое не изменилось.
+    const force = !view.wroteThisTurn
+      && view.todos !== null
+      && shared.lastWrittenTurn.get(agent.id) !== view.turn
+
+    /**
+     * Пока шёл вызов модели, в лог могла лечь чужая (агентская) запись или
+     * начаться новый ход — устаревшим ответом её перетирать нельзя.
+     * @returns true, если снимок `view` устарел.
+     */
+    const superseded = (): boolean => {
+      const fresh = readView(
+        agent.session,
+        shared.lastWritten.get(agent.id),
+        shared.lastWrittenSeq.get(agent.id),
+      )
+      return fresh === null || fresh.turn !== view.turn
+        || fresh.lastWriteKey !== view.lastWriteKey || fresh.writtenByAgent
+    }
 
     if (decision.action === 'promote') {
       writeTodos(agent, view, (view.todos ?? []).map(item => ({
         content: item.content,
         status: 'completed' as const,
-      })), 'promote', 'none', decision.reason)
+      })), 'promote', 'none', decision.reason, { force })
+      return
+    }
+
+    if (decision.action === 'mirror') {
+      // Доска Shared tasks — источник формулировок и статусов: ни модели, ни
+      // напоминаний агенту. Список просто зеркалируется в штатную плашку.
+      writeTodos(agent, view, teamTodos(view, settings.maxItems), 'mirror', 'none', decision.reason, {
+        force,
+        nudge: false,
+      })
       return
     }
 
@@ -394,7 +502,10 @@ export function apply(ctx: Context, config: Config = {}): void {
       try {
         const curated = await curateWithModel(agent, view, controller.signal)
         if (curated !== null) {
-          writeTodos(agent, view, curated, decision.action, 'model', decision.reason)
+          // Пока модель отвечала, агент мог сам записать список (или начаться
+          // новый ход): такую запись не перетираем устаревшим ответом.
+          if (superseded()) return
+          writeTodos(agent, view, curated, decision.action, 'model', decision.reason, { force })
           return
         }
       } catch (error) {
@@ -407,14 +518,17 @@ export function apply(ctx: Context, config: Config = {}): void {
       }
     }
 
+    // Тот же снимок после ожидания модели: не перетираем чужую запись.
+    if (superseded()) return
     writeTodos(agent, view, heuristicTodos(view, {
       maxItems: settings.maxItems,
       allowParallel: settings.allowParallel,
-    }), decision.action, 'heuristic', decision.reason)
+    }), decision.action, 'heuristic', decision.reason, { force })
   }
 
   /** Один проход по всем живым агентам. */
   const sweep = (): void => {
+    notePeakRss(process.memoryUsage().rss)
     const agents = listAgents(ctx.agents) as AgentFace[]
     const running = agents.map(agent => service(agent).catch((error: unknown) => {
       ctx.logger.warn(`todo-watch: проверка ${agent.id} не удалась: ${String(error)}`)
@@ -455,19 +569,41 @@ export function apply(ctx: Context, config: Config = {}): void {
     react(session, String(event?.type))
   })
 
-  // Конец хода: сразу отметить выполненное, не дожидаясь тика.
+  // Конец хода: сразу закрыть список (если им не владеет доска) и записать
+  // метрики хода для карточки ресурсов.
   ctx.on<unknown>('session/event', (session: any, event: any) => {
     if (event?.type !== 'turn/end') return
     const agent = (listAgents(ctx.agents) as AgentFace[]).find(item => item.id === session?.id)
     if (agent === undefined) return
+    if (!settings.includeSubagents && agent.session?.header?.origin === 'subagent') return
     try {
-      const view = readView(agent.session)
-      if (view === null || view.todos === null) return
-      if (!view.todos.some(item => item.status !== 'completed')) return
-      writeTodos(agent, view, view.todos.map(item => ({
-        content: item.content,
-        status: 'completed' as const,
-      })), 'promote', 'none', 'ход завершён')
+      const view = readView(
+        agent.session,
+        shared.lastWritten.get(agent.id),
+        shared.lastWrittenSeq.get(agent.id),
+      )
+      if (view === null) return
+      const force = !view.wroteThisTurn
+        && view.todos !== null
+        && shared.lastWrittenTurn.get(agent.id) !== view.turn
+      const boardOwnsList = settings.mirrorTeamTasks && view.teamEnabled && view.teamTasks.length > 0
+      if (!boardOwnsList && settings.promoteOnTurnEnd && view.todos !== null
+        && view.todos.some(item => item.status !== 'completed')) {
+        writeTodos(agent, view, view.todos.map(item => ({
+          content: item.content,
+          status: 'completed' as const,
+        })), 'promote', 'none', 'ход завершён', { force })
+      }
+      const endedAt = typeof event.time === 'number' ? event.time : Date.now()
+      const counter = shared.turnEdits.get(agent.id)
+      const edits = counter !== undefined && counter.turn === view.turn ? counter.count : 0
+      recordTurn({
+        at: endedAt,
+        sessionId: agent.id,
+        ...view.title === undefined ? {} : { title: view.title },
+        durationSec: view.turnStartedAt > 0 ? Math.max(0, (endedAt - view.turnStartedAt) / 1000) : 0,
+        edits,
+      })
     } catch (error) {
       ctx.logger.warn(`todo-watch: не удалось закрыть список ${agent.id}: ${String(error)}`)
     }
@@ -489,7 +625,13 @@ export function apply(ctx: Context, config: Config = {}): void {
         kind: 'exact',
         path: NUDGES_PATH,
         resource: (request: Request) => Promise.resolve(
-          journalResponse(request, journal, settings.historySize, shared.pageToken),
+          journalResponse(
+            request,
+            journal,
+            settings.historySize,
+            shared.pageToken,
+            shared.metrics?.() ?? emptyMetrics(),
+          ),
         ),
       }), 'todo-watch: маршрут журнала')
     }

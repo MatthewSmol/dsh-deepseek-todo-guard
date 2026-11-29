@@ -3,7 +3,7 @@
  * проверяют тесты, а Host-плагин только исполняет решение.
  */
 
-import type { PlanDecision, SessionView } from './types.js'
+import type { PlanDecision, SessionView, TodoItem } from './types.js'
 
 /** Настройки, влияющие на решение (подмножество конфига плагина). */
 export interface PlanOptions {
@@ -13,6 +13,19 @@ export interface PlanOptions {
   readonly staleAfterMinutes: number
   /** Отмечать выполненное при завершении хода. */
   readonly promoteOnTurnEnd: boolean
+  /** Зеркалировать доску Shared tasks вместо списка от модели. */
+  readonly mirrorTeamTasks: boolean
+}
+
+/**
+ * Перевести актуальные задачи доски Shared tasks в список плашки.
+ * @param view - состояние сессии.
+ * @param maxItems - сколько задач показывать.
+ * @returns список в порядке доски, статусы как на доске.
+ */
+export function teamTodos(view: SessionView, maxItems: number): TodoItem[] {
+  const limit = Math.max(1, Math.trunc(maxItems))
+  return view.teamTasks.slice(0, limit).map(task => ({ content: task.subject, status: task.status }))
 }
 
 /**
@@ -32,8 +45,31 @@ export function planAction(view: SessionView, now: number, options: PlanOptions)
   const items = view.todos ?? []
   const unfinished = items.some(item => item.status !== 'completed')
 
+  if (view.turn === 0) return { action: 'none', reason: 'ходов ещё не было' }
+
+  const boardOwns = options.mirrorTeamTasks && view.teamEnabled && view.teamTasks.length > 0
+  // Список ведёт сам агент: его формулировки и прогресс не перетираем до конца
+  // хода. Исключение — закрытый ход: дальнейшую судьбу плашки решают доска
+  // Shared tasks (если она непуста) или штатное закрытие.
+  if (view.writtenByAgent && view.turnOpen) {
+    return { action: 'none', reason: 'список ведёт сам агент' }
+  }
+  if (boardOwns) {
+    return { action: 'mirror', reason: 'задачи ведёт доска Shared tasks' }
+  }
+  if (view.writtenByAgent) {
+    if (options.promoteOnTurnEnd && unfinished) {
+      return { action: 'promote', reason: 'ход завершён, есть незавершённые' }
+    }
+    return { action: 'none', reason: 'список ведёт сам агент' }
+  }
+  // Доска пуста, но агент уже пользовался team_task_*: не плодим дублирующий
+  // список и ждём содержимого доски.
+  if (options.mirrorTeamTasks && view.teamEnabled && view.teamActiveThisTurn) {
+    return { action: 'none', reason: 'ход ведёт доска Shared tasks' }
+  }
+
   if (!view.wroteThisTurn) {
-    if (view.turn === 0) return { action: 'none', reason: 'ходов ещё не было' }
     return items.length === 0
       ? { action: 'create', reason: 'в этом ходе списка нет' }
       : { action: 'refresh', reason: 'список относится к прошлому ходу' }

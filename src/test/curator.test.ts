@@ -25,6 +25,21 @@ test('parsePayload: битый JSON', () => {
   assert.equal(parsePayload('{"todos":['), null)
 })
 
+test('parsePayload: спасает обрезанный ответ с завершённым элементом', () => {
+  const text = '{"todos":[{"content":"a","status":"pending"},{"content":"b","status":"in_pr'
+  assert.deepEqual(parsePayload(text), { todos: [{ content: 'a', status: 'pending' }] })
+})
+
+test('parsePayload: обрыв внутри строки без готовых элементов — null', () => {
+  assert.equal(parsePayload('{"todos":[{"content":"a"'), null)
+})
+
+test('parsePayload: скобки внутри строк не ломают разбор', () => {
+  assert.deepEqual(parsePayload('{"todos":[{"content":"a } { b","status":"pending"}]}'), {
+    todos: [{ content: 'a } { b', status: 'pending' }],
+  })
+})
+
 test('normalizeTodos: обрезает длинный текст и отбрасывает пустые', () => {
   const long = 'x'.repeat(200)
   const items = normalizeTodos({
@@ -91,7 +106,29 @@ test('frameInput: только факты хода и компактный JSON'
   assert.equal(parsed.turn, 3)
   assert.equal(parsed.turn_open, true)
   assert.deepEqual(parsed.tools, ['bash', 'grep'])
+  assert.deepEqual(parsed.current_list, [{ content: 'a', status: 'pending' }])
   assert.match(parsed.request, /кавычки/)
+  // Тексты ассистента в контекст не входят: они раздувают вход.
+  assert.equal(parsed.assistant, undefined)
+})
+
+test('frameInput: не больше пяти последних вызовов инструментов', () => {
+  const parsed = JSON.parse(frameInput({
+    turn: 2,
+    todos: null,
+    userTexts: ['запрос'],
+    assistantTexts: ['длинный ответ'],
+    toolNames: ['a', 'b', 'c', 'd', 'e', 'f', 'g'],
+  }, false))
+  assert.deepEqual(parsed.tools, ['c', 'd', 'e', 'f', 'g'])
+  assert.deepEqual(parsed.current_list, [])
+})
+
+test('systemPrompt: требует сохранять формулировки существующих пунктов', () => {
+  const prompt = systemPrompt({ maxItems: 7, allowParallel: true })
+  assert.match(prompt, /сохрани его формулировку дословно/)
+  assert.match(prompt, /current_list/)
+  assert.match(prompt, /только статус/)
 })
 
 test('systemPrompt: запрещает Markdown и задаёт форму ответа', () => {

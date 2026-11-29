@@ -42,10 +42,66 @@ test('сообщение для inject: id, роль, текстовый бло�
 })
 
 test('shouldNudge: интервал, выключенность и закрытый ход', () => {
-  const base = { enabled: true, turnOpen: true, lastNudgedAt: 0, now: 1_000_000, minIntervalMs: 180_000 }
+  const base = {
+    enabled: true,
+    turnOpen: true,
+    lastNudgedAt: 0,
+    now: 1_000_000,
+    minIntervalMs: 180_000,
+    nudgesThisTurn: 0,
+    maxPerTurn: 2,
+    stepEndsSince: 0,
+    toolCallsSince: 0,
+  }
   assert.equal(shouldNudge(base), true)
   assert.equal(shouldNudge({ ...base, lastNudgedAt: base.now - 60_000 }), false)
   assert.equal(shouldNudge({ ...base, lastNudgedAt: base.now - 200_000 }), true)
   assert.equal(shouldNudge({ ...base, enabled: false }), false)
   assert.equal(shouldNudge({ ...base, turnOpen: false }), false)
+})
+
+test('shouldNudge: потолок напоминаний за ход', () => {
+  const base = {
+    enabled: true,
+    turnOpen: true,
+    now: 1_000_000,
+    minIntervalMs: 180_000,
+    lastNudgedAt: 1_000_000 - 200_000,
+    maxPerTurn: 2,
+    stepEndsSince: 2,
+    toolCallsSince: 1,
+  }
+  assert.equal(shouldNudge({ ...base, nudgesThisTurn: 2 }), false)
+  assert.equal(shouldNudge({ ...base, nudgesThisTurn: 1 }), true)
+})
+
+test('shouldNudge: повторное напоминание без step/end и tool/call не шлётся', () => {
+  const again = {
+    enabled: true,
+    turnOpen: true,
+    now: 1_000_000,
+    minIntervalMs: 180_000,
+    lastNudgedAt: 1_000_000 - 200_000,
+    nudgesThisTurn: 1,
+    maxPerTurn: 2,
+    stepEndsSince: 0,
+    toolCallsSince: 0,
+  }
+  assert.equal(shouldNudge(again), false)
+  assert.equal(shouldNudge({ ...again, stepEndsSince: 1 }), true)
+  assert.equal(shouldNudge({ ...again, toolCallsSince: 1 }), true)
+})
+
+test('shouldNudge: первый nudge хода прогресса не требует', () => {
+  assert.equal(shouldNudge({
+    enabled: true,
+    turnOpen: true,
+    now: 1_000_000,
+    minIntervalMs: 180_000,
+    lastNudgedAt: 1_000_000 - 200_000,
+    nudgesThisTurn: 0,
+    maxPerTurn: 2,
+    stepEndsSince: 0,
+    toolCallsSince: 0,
+  }), true)
 })
