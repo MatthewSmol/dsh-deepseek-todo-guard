@@ -1,7 +1,7 @@
 /**
  * Журнал подсказок: кольцевой буфер, файл, подписи сессий.
  */
-import { test } from 'node:test'
+import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import { createJournal, MAX_ENTRIES, parseJournal, serializeJournal, sessionLabel, type NudgeRecord } from '../journal.js'
 

@@ -1,0 +1,23 @@
+# Token/context exclusions. Keep .cursorignore identical to this file.
+target/
+build/
+dist/
+out/
+coverage/
+node_modules/
+.venv/
+__pycache__/
+.git/
+docs/HISTORY.md
+.npm-cache/
+.test-state/
+.watch-alive.json
+.nudges.json
+
+# Binary/media and logs
+*.log
+*.bin
+*.onnx
+*.tflite
+*.mp4
+*.zip

@@ -5,15 +5,22 @@
  * и минимальным DOM: так проверяется и контракт, и то, что панель реально
  * строится из ответа маршрута.
  */
-import { test } from 'node:test'
+import { beforeAll, test } from 'vitest'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
+import { build } from 'vite'
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
+const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const bundlePath = join(root, 'dist', 'client.js')
+
+// Гейт запускает Vitest раньше `vite build`, поэтому клиентский бандл для
+// проверки контракта собирается тем же конфигом здесь.
+beforeAll(async () => {
+  await build({ configFile: join(root, 'vite.config.ts'), logLevel: 'error' })
+}, 30_000)
 
 /** Подставной React: каждый элемент — простой объект для чтения дерева. */
 function fakeReact(): any {
@@ -91,6 +98,8 @@ test('бандл: контракт загрузчика и имя пакета',
   assert.match(code, /__ModuleLoader__\.load/)
   assert.match(code, /@local\/dsh-todo-watch/)
   assert.ok(code.trimEnd().endsWith('});'))
+  const size = (await stat(bundlePath)).size
+  assert.ok(size < 250 * 1024, `клиентский бандл ${size} Б больше лимита 250 КБ`)
 })
 
 test('бандл: регистрирует панель и пункт сайдбара, без лишнего', async () => {

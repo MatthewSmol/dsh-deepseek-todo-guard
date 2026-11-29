@@ -99,11 +99,12 @@ build, verification steps and market-submission checklist.
 
 ```bash
 npm run typecheck
-npm run build      # host: tsc → terser; client: tsc → loader wrapper → terser
-npm test           # typecheck + 67 tests
+npm run build      # host: tsc → terser; client: Vite (loader wrapper)
+npm test           # tsc --noEmit + Vitest (81 tests)
+cargo run --quiet --manifest-path tools/xtask/Cargo.toml -- verify
 ```
 
-Sizes after minification: host ≈ 14.6 KB, client ≈ 6.3 KB.
+Sizes after minification: host ≈ 18.2 KB, client ≈ 6.4 KB.
 
 ## Interface languages
 

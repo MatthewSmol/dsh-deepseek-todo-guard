@@ -2,10 +2,10 @@
  * Регрессия: реестр агентов DSH — `AgentRegistry` с `list()`, без итератора.
  * Раньше обход `Array.from(ctx.agents)` давал пустой список, и сторож молчал.
  */
-import { test } from 'node:test'
+import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import { apply, listAgents } from '../index.js'
-import { resetRuntimeStateForTests } from '../state.js'
+import { resetRuntimeStateForTests, runtimeState } from '../state.js'
 
 /** Агент с минимальным лицом и записывающим логом. */
 function fakeAgent(seed: readonly any[], id = 'session-1') {
@@ -131,8 +131,6 @@ test('повторная активация в том же процессе де
   resetRuntimeStateForTests()
   const { readFile } = await import('node:fs/promises')
   const { appendFile, rm } = await import('node:fs/promises')
-  const journalPath = new URL('../../.nudges.json', import.meta.url)
-  await rm(journalPath, { force: true })
 
   const routes: any[] = []
   const makeCtx = (agent: any) => {
@@ -172,10 +170,10 @@ test('повторная активация в том же процессе де
   makeCtx(second.agent)
   assert.equal(routes.length, 1, 'маршрут регистрируется один раз на процесс')
 
-  const stored = JSON.parse(await readFile(journalPath, 'utf8'))
+  const stored = JSON.parse(await readFile(runtimeState().journalPath, 'utf8'))
   assert.equal(stored.entries.length, 1)
-  await appendFile(journalPath, '') // файл существует и доступен
-  await rm(journalPath, { force: true })
+  await appendFile(runtimeState().journalPath, '') // файл существует и доступен
+  await rm(runtimeState().journalPath, { force: true })
 })
 
 test('журнал: тик создаёт запись с действием и источником', async () => {
@@ -183,7 +181,7 @@ test('журнал: тик создаёт запись с действием и 
   const { appended, agent } = fakeAgent(eventsWithTurn)
   await tick(fakeContext({ list: () => [agent] }))
   assert.equal(appended.length, 1)
-  const journal = JSON.parse(await readFile(new URL('../../.nudges.json', import.meta.url), 'utf8'))
+  const journal = JSON.parse(await readFile(runtimeState().journalPath, 'utf8'))
   assert.equal(journal.version, 1)
   const entry = journal.entries[0]
   assert.equal(entry.sessionId, 'session-1')
@@ -204,7 +202,7 @@ test('маячок сообщает итог сверки с проекцией 
   ctx.get = (name: string) => name === 'sessionProjections' ? { stateOf: () => last } : undefined
   await tick(ctx)
   assert.equal(appended.length, 1)
-  const beacon = JSON.parse(await readFile(new URL('../../.watch-alive.json', import.meta.url), 'utf8'))
+  const beacon = JSON.parse(await readFile(runtimeState().alivePath, 'utf8'))
   assert.equal(beacon.projection, 'ok')
   assert.equal(beacon.nudges, 1)
   assert.equal(beacon.agents, 1)
@@ -222,7 +220,7 @@ test('тик напоминает агенту и отмечает это в ж�
   assert.match(text, /TODO watch/)
   assert.deepEqual(injected[0].source, { kind: 'todo-watch' })
 
-  const journal = JSON.parse(await readFile(new URL('../../.nudges.json', import.meta.url), 'utf8'))
+  const journal = JSON.parse(await readFile(runtimeState().journalPath, 'utf8'))
   const actions = journal.entries.map((entry: any) => entry.action)
   assert.deepEqual(actions, ['nudge', 'create'])
 })

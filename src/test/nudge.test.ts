@@ -1,7 +1,7 @@
 /**
  * Напоминания агенту: текст, интервал и отсутствие ложных срабатываний.
  */
-import { test } from 'node:test'
+import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import { nudgeMessage, nudgeText, shouldNudge } from '../nudge.js'
 import type { TodoItem } from '../watch/types.js'

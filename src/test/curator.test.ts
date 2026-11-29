@@ -1,7 +1,7 @@
 /**
  * Разбор ответа модели и нормализация списка: мусор не должен попадать в панель.
  */
-import { test } from 'node:test'
+import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import { frameInput, normalizeTodos, parsePayload, systemPrompt } from '../watch/curator.js'
 

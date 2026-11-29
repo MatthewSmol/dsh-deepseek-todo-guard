@@ -1,7 +1,7 @@
 /**
  * Запасной путь без модели: список всё равно появляется и отражает прогресс.
  */
-import { test } from 'node:test'
+import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import { heuristicTodos } from '../watch/heuristic.js'
 import type { SessionView } from '../watch/types.js'

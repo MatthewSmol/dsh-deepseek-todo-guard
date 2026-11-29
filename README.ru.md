@@ -97,11 +97,12 @@ HTTP-эндпоинт и ограничения — в [docs/DETAIL.ru.md](docs/
 
 ```bash
 npm run typecheck
-npm run build      # хост: tsc → terser; клиент: tsc → обёртка загрузчика → terser
-npm test           # typecheck + 67 тестов
+npm run build      # хост: tsc → terser; клиент: Vite (обёртка загрузчика)
+npm test           # tsc --noEmit + Vitest (81 тест)
+cargo run --quiet --manifest-path tools/xtask/Cargo.toml -- verify
 ```
 
-Размеры после минификации: хост ≈ 14.6 КБ, клиент ≈ 6.3 КБ.
+Размеры после минификации: хост ≈ 18.2 КБ, клиент ≈ 6.4 КБ.
 
 ## Языки интерфейса
 

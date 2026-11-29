@@ -1,13 +1,13 @@
 /**
  * Манифест и патч: плагин только Host-половина, одна строка, без подмены пресета.
  */
-import { test } from 'node:test'
+import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import { readFile, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
+const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const readJson = async (path: string): Promise<any> => JSON.parse(await readFile(path, 'utf8'))
 
 test('package.json: host-only пакет с патчем', async () => {
@@ -22,6 +22,12 @@ test('package.json: host-only пакет с патчем', async () => {
   assert.deepEqual(pkg.dsh.client.inject, ['@deepseek-ai/dsh-client-locale'])
   assert.equal(pkg.exports['./client'], './dist/client.js')
   assert.deepEqual(Object.keys(pkg.dependencies), ['@deepseek-ai/schemastery'])
+  // Миграция на Vite + Vitest: старые tsc-в-dist.test и node --test не остаются.
+  assert.match(pkg.scripts.test, /vitest run/)
+  assert.doesNotMatch(pkg.scripts.test, /node --test/)
+  assert.match(pkg.scripts['build:client'], /vite build/)
+  assert.equal(typeof pkg.devDependencies.vite, 'string')
+  assert.equal(typeof pkg.devDependencies.vitest, 'string')
 })
 
 test('cordis.patch.yml: одна строка сторожа, без подмены пресета', async () => {

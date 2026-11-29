@@ -1,16 +1,40 @@
 # Зависимости и артефакты сборки
 node_modules/
 dist/
-dist.test/
+out/
+build/
+coverage/
 
 # Кэш npm, которым ставились зависимости в этом каталоге
 .npm-cache/
 
-# Маячок живости сторожа и журнал подсказок
+# Состояние сторожа: журнал, маячок и каталог тестов
 .watch-alive.json
 .nudges.json
-.client-build/
+.test-state/
 
-# Служебное
-*.log
+# Rust gatekeeper
+target/
+tools/xtask/Cargo.lock
+
+# Универсальный шаблон: Python / JVM
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.gradle/
+*.class
+
+# IDE и шум ОС
+.idea/
+.vscode/
 .DS_Store
+
+# Локальные секреты
+.env
+.env.*
+!.env.example
+
+# Логи и временные файлы
+*.log
+*.tmp

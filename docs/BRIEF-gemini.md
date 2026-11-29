@@ -51,8 +51,10 @@ src/
     heuristic.ts  — запасной путь без модели
   client/index.ts — клиентская половина: пункт сайдбара + панель журнала
   ambient/        — .d.ts для пакетов DSH и React (пакеты резолвятся из установки DSH)
-  test/           — 81 тест (node:test)
+  test/           — 81 тест (Vitest)
 cordis.patch.yml  — строка плагина в профиль DSH
+vite.config.ts    — сборка клиента и конфиг Vitest
+tsconfig.host.json — сборка host; tsconfig.json — проверка типов
 docs/DETAIL.ru.md, docs/DETAIL.md — подробное устройство (ru/en)
 ```
 
@@ -116,19 +118,20 @@ docs/DETAIL.ru.md, docs/DETAIL.md — подробное устройство (r
 
 ```bash
 npm install
-npm run typecheck          # tsc --noEmit по host-половине
-npm run build              # clean → tsc → terser (host) → tsc client → обёртка
-                           # __ModuleLoader__.load → terser (client)
-npm test                   # typecheck + 81 тест (node:test)
+npm run typecheck          # tsc --noEmit по host + client + tests
+npm run build              # clean → tsc → terser (host) → vite build (client)
+npm test                   # tsc --noEmit + 81 тест (Vitest)
+cargo run --quiet --manifest-path tools/xtask/Cargo.toml -- verify
 ```
 
-Сборка: host ≈ 18 КБ, client ≈ 6.4 КБ. Клиент собирается **без бандлера**:
-tsc в CommonJS, затем `scripts/build-client.mjs` оборачивает код в контракт
-загрузчика DSH и проверяет, что нет внешних глобальных переменных. React берётся
-из таблицы модулей страницы через `require('react')`.
+Сборка: host ≈ 18.2 КБ, client ≈ 6.4 КБ. Клиент собирает Vite (`build.lib`, CJS):
+`vite.config.ts` оборачивает чанк в контракт загрузчика DSH
+`window.__ModuleLoader__.load` и держит React внешним (`require('react')`).
+Контракт, имя пакета, ключи регистраций и лимит размера проверяет
+`src/test/client-bundle.test.ts` в VM-песочнице.
 
-Проверки, которые скрипты делают сами: размер, наличие `__ModuleLoader__.load`,
-имя пакета и ключи регистраций, отсутствие IIFE с внешней переменной.
+Тесты используют Vitest; `src/test/setup.ts` уводит состояние сторожа в
+`.test-state/` через `TODO_WATCH_STATE_DIR`, чтобы не трогать боевой журнал.
 
 ## 6. Установка и проверка
 

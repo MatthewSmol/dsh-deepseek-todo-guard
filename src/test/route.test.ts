@@ -1,7 +1,7 @@
 /**
  * Маршрут журнала: токен страницы, коды ответов, отсутствие кэша.
  */
-import { test } from 'node:test'
+import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import { createJournal, type NudgeRecord } from '../journal.js'
 import { journalResponse, NUDGES_PATH, nudgePayload, PAGE_GLOBAL, TOKEN_HEADER } from '../route.js'

@@ -6,7 +6,7 @@
  * комментарии, схлопывает и сокращает имена. Исходники в src/ не трогаются.
  *
  * Лимиты: index.js — 60 КБ, watch/*.js — 20 КБ; превышение останавливает
- * сборку. Локали и тесты не минифицируются: их читают Plugin Manager и node --test.
+ * сборку. Локали и тесты не минифицируются: их читают Plugin Manager и Vitest.
  */
 import { readdir, readFile, writeFile, stat } from 'node:fs/promises'
 import { join, relative, dirname } from 'node:path'

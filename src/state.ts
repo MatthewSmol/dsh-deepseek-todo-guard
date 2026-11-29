@@ -12,6 +12,8 @@
 
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { createJournal, parseJournal, serializeJournal, type Journal, type NudgeRecord } from './journal.js'
 
 /** Общее состояние процесса. */
@@ -22,6 +24,8 @@ export interface RuntimeState {
   readonly pageToken: string
   /** Адрес файла журнала. */
   readonly journalPath: URL
+  /** Адрес маячка живости. */
+  readonly alivePath: URL
   /** Зарегистрирован ли уже маршрут панели. */
   routeRegistered: boolean
   /** Подписи последних записей по сессиям: защита от дублей при двух таймерах. */
@@ -34,6 +38,19 @@ export interface RuntimeState {
 
 /** Единственный экземпляр состояния. */
 let state: RuntimeState | undefined
+
+/**
+ * Адрес файла состояния: рядом с пакетом, а в тестах — в каталоге из
+ * `TODO_WATCH_STATE_DIR`, чтобы прогон не трогал боевой журнал.
+ * @param name - имя файла.
+ * @returns адрес файла.
+ */
+function stateFile(name: string): URL {
+  const directory = process.env.TODO_WATCH_STATE_DIR
+  return typeof directory === 'string' && directory.trim() !== ''
+    ? pathToFileURL(join(resolve(directory.trim()), name))
+    : new URL(`../${name}`, import.meta.url)
+}
 
 /** Прочитать журнал с диска, если он есть. */
 function loadJournal(path: URL): NudgeRecord[] {
@@ -50,7 +67,8 @@ function loadJournal(path: URL): NudgeRecord[] {
  */
 export function runtimeState(): RuntimeState {
   if (state !== undefined) return state
-  const journalPath = new URL('../.nudges.json', import.meta.url)
+  const journalPath = stateFile('.nudges.json')
+  const alivePath = stateFile('.watch-alive.json')
   const journal = createJournal({
     initial: loadJournal(journalPath),
     onChange: (entries) => {
@@ -63,6 +81,7 @@ export function runtimeState(): RuntimeState {
     journal,
     pageToken: randomUUID(),
     journalPath,
+    alivePath,
     routeRegistered: false,
     lastWritten: new Map(),
     lastNudged: new Map(),
@@ -73,9 +92,11 @@ export function runtimeState(): RuntimeState {
 
 /** Сбросить состояние и файлы — только для тестов. */
 export function resetRuntimeStateForTests(): void {
+  const journalPath = stateFile('.nudges.json')
+  const alivePath = stateFile('.watch-alive.json')
   state = undefined
   try {
-    rmSync(new URL('../.nudges.json', import.meta.url), { force: true })
-    rmSync(new URL('../.watch-alive.json', import.meta.url), { force: true })
+    rmSync(journalPath, { force: true })
+    rmSync(alivePath, { force: true })
   } catch { /* тестовое окружение может не иметь файлов */ }
 }

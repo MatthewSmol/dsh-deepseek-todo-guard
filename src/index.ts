@@ -223,7 +223,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         nudges: journal.size(),
         projection: shared.projection,
       }
-      writeFileSync(new URL('../.watch-alive.json', import.meta.url), `${JSON.stringify(state, null, 2)}\n`, 'utf8')
+      writeFileSync(shared.alivePath, `${JSON.stringify(state, null, 2)}\n`, 'utf8')
     } catch { /* маячок не должен мешать работе */ }
   }
 

@@ -1,7 +1,7 @@
 /**
  * Правила плана: когда создавать, обновлять, закрывать или не трогать список.
  */
-import { test } from 'node:test'
+import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import { planAction, sameTodos } from '../watch/plan.js'
 import type { SessionView } from '../watch/types.js'

@@ -1,0 +1,10 @@
+[package]
+name = "xtask"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Keep xtask self-contained even when the scaffold later becomes a Cargo workspace.
+[workspace]
+
+[dependencies]
