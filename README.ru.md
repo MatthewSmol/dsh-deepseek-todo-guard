@@ -87,6 +87,12 @@ npm install && npm run build
 HTTP-эндпоинт и ограничения — в [docs/DETAIL.ru.md](docs/DETAIL.ru.md)
 (English: [docs/DETAIL.md](docs/DETAIL.md)).
 
+## Бриф для передачи
+
+Самодостаточный бриф для другого инженера или модели — в
+[docs/BRIEF-gemini.md](docs/BRIEF-gemini.md): архитектура, инварианты, конфиг,
+сборка, проверка после установки и чек-лист для публикации в маркет.
+
 ## Сборка и тесты
 
 ```bash

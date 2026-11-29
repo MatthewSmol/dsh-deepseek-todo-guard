@@ -89,6 +89,12 @@ Set `curator: heuristic` to run without model calls. See
 [docs/DETAIL.md](docs/DETAIL.md) (Russian: [docs/DETAIL.ru.md](docs/DETAIL.ru.md))
 for the full design, the HTTP endpoint, and limitations.
 
+## Handover brief
+
+A self-contained handover brief for another engineer or model is in
+[docs/BRIEF-gemini.md](docs/BRIEF-gemini.md): architecture, invariants, config,
+build, verification steps and market-submission checklist.
+
 ## Build and test
 
 ```bash
