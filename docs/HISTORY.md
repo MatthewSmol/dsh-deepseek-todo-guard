@@ -14,3 +14,7 @@ Newest entry at the end. Keep `AGENTS.md` free of history.
 - 2026-11-29: 2.3.0 — защита списка агента от перезаписи, зеркалирование Shared tasks, лимит напоминаний за ход, компактный контекст куратора (800 токенов) и карточка ресурсов RAM/проекция/ходы в панели.
 - Гейт: cargo run --quiet --manifest-path tools/xtask/Cargo.toml -- verify — PASS (tsc, Vitest 116, Vite build; клиент 9.96 КБ, хост 24.4 КБ).
 - Готча: `todo/write` не несёт автора — авторство определяется по `seq` последней записи сторожа (запасной признак — сигнатура списка), а при потере состояния процесса безопаснее считать автором агента.
+
+## Публикация в npm
+- Имя пакета: `@local/dsh-todo-watch` → `@matthewsmol/dsh-todo-watch` (патч, vite, тесты, lockfile).
+- Снят `private`, добавлен `publishConfig` (public, registry.npmjs.org); гейт зелёный.

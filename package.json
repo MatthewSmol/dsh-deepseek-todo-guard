@@ -1,8 +1,11 @@
 {
-  "name": "@local/dsh-todo-watch",
+  "name": "@matthewsmol/dsh-deepseek-todo-guard",
   "version": "2.3.0",
-  "private": true,
   "type": "module",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "description": "Сторож TODO для DSH: каждые 30 секунд проверяет плашку задач над полем ввода, сам создаёт и обновляет список в живых сессиях, а в левом сайдбаре показывает журнал последних подсказок.",
   "license": "MIT",
   "exports": {
