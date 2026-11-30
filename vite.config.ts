@@ -8,7 +8,7 @@ import type { Plugin } from 'vite'
 const root = dirname(fileURLToPath(import.meta.url))
 
 /** Идентификатор, который ждёт загрузчик клиентских модулей DSH. */
-const PACKAGE_ID = '@matthewsmol/dsh-todo-watch'
+const PACKAGE_ID = '@matthewsmol/dsh-deepseek-todo-guard'
 
 /**
  * Импорты в духе TypeScript NodeNext пишут `./x.js`, а исходник лежит в `./x.ts`.

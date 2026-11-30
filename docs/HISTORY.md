@@ -18,3 +18,7 @@ Newest entry at the end. Keep `AGENTS.md` free of history.
 ## Публикация в npm
 - Имя пакета: `@local/dsh-todo-watch` → `@matthewsmol/dsh-todo-watch` (патч, vite, тесты, lockfile).
 - Снят `private`, добавлен `publishConfig` (public, registry.npmjs.org); гейт зелёный.
+- Готча: в `package.json` осталось старое имя `@matthewsmol/dsh-deepseek-todo-guard` — гейт был красным (`package.test.ts`), правка одной строки вернула согласованность с патчем, lockfile и тестами.
+- Решение пользователя: имя SCOPED-пакета — `@matthewsmol/dsh-deepseek-todo-guard`; переименование в `dsh-todo-watch` отменено (патч, vite `PACKAGE_ID`, тесты, lockfile).
+- Готча: `name:` в `cordis.patch.yml` и `id` бандла (`PACKAGE_ID` в `vite.config.ts`) — это имя пакета, а не каталога; рассинхрон с `package.json` роняет `package.test.ts`.
+- Гейт: cargo run --quiet --manifest-path tools/xtask/Cargo.toml -- verify — PASS (tsc, Vitest 116, Vite build).

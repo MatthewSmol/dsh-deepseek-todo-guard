@@ -12,7 +12,7 @@ const readJson = async (path: string): Promise<any> => JSON.parse(await readFile
 
 test('package.json: host-only пакет с патчем', async () => {
   const pkg = await readJson(join(root, 'package.json'))
-  assert.equal(pkg.name, '@matthewsmol/dsh-todo-watch')
+  assert.equal(pkg.name, '@matthewsmol/dsh-deepseek-todo-guard')
   assert.equal(pkg.version, '2.3.0')
   assert.equal(pkg.type, 'module')
   assert.equal(pkg.exports['.'], './dist/index.js')
@@ -36,7 +36,7 @@ test('package.json: host-only пакет с патчем', async () => {
 test('cordis.patch.yml: одна строка сторожа, без подмены пресета', async () => {
   const patch = await readFile(join(root, 'cordis.patch.yml'), 'utf8')
   assert.match(patch, /id: todo-watch/)
-  assert.match(patch, /name: '@matthewsmol\/dsh-todo-watch'/)
+  assert.match(patch, /name: '@matthewsmol\/dsh-deepseek-todo-guard'/)
   assert.match(patch, /checkIntervalSeconds: 30/)
   assert.match(patch, /curator: llm/)
   // Новые возможности 2.3.0 включены в строке плагина.
@@ -47,7 +47,7 @@ test('cordis.patch.yml: одна строка сторожа, без подме�
   assert.doesNotMatch(patch, /preset-standard/)
   assert.doesNotMatch(patch, /dsh-tool-todo/)
   // Строка с подпутём в клиентскую таблицу не грузится.
-  assert.doesNotMatch(patch, /@matthewsmol\/dsh-todo-watch\//)
+  assert.doesNotMatch(patch, /@matthewsmol\/dsh-deepseek-todo-guard\//)
 })
 
 test('локали несут заголовок, описание и существующую страницу плагина', async () => {

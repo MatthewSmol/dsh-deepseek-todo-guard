@@ -71,7 +71,7 @@ async function load(): Promise<any> {
   const context = vm.createContext(sandbox)
   vm.runInContext(code, context, { filename: 'client.js' })
   assert.ok(factory, 'бандл должен зарегистрировать фабрику')
-  assert.equal(registeredId, '@matthewsmol/dsh-todo-watch')
+  assert.equal(registeredId, '@matthewsmol/dsh-deepseek-todo-guard')
 
   const exports = factory!((id: string) => {
     assert.equal(id, 'react', 'клиент требует только react')
@@ -96,7 +96,7 @@ async function load(): Promise<any> {
 test('бандл: контракт загрузчика и имя пакета', async () => {
   const code = await readFile(bundlePath, 'utf8')
   assert.match(code, /__ModuleLoader__\.load/)
-  assert.match(code, /@matthewsmol\/dsh-todo-watch/)
+  assert.match(code, /@matthewsmol\/dsh-deepseek-todo-guard/)
   assert.ok(code.trimEnd().endsWith('});'))
   const size = (await stat(bundlePath)).size
   assert.ok(size < 250 * 1024, `клиентский бандл ${size} Б больше лимита 250 КБ`)

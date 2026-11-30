@@ -7,7 +7,7 @@
 # Параметры меняются здесь или в профиле пользователя.
 - insert:
     - id: todo-watch
-      name: '@matthewsmol/dsh-todo-watch'
+      name: '@matthewsmol/dsh-deepseek-todo-guard'
       config:
         checkIntervalSeconds: 30
         refreshSeconds: 60
