@@ -22,3 +22,5 @@ Newest entry at the end. Keep `AGENTS.md` free of history.
 - Решение пользователя: имя SCOPED-пакета — `@matthewsmol/dsh-deepseek-todo-guard`; переименование в `dsh-todo-watch` отменено (патч, vite `PACKAGE_ID`, тесты, lockfile).
 - Готча: `name:` в `cordis.patch.yml` и `id` бандла (`PACKAGE_ID` в `vite.config.ts`) — это имя пакета, а не каталога; рассинхрон с `package.json` роняет `package.test.ts`.
 - Гейт: cargo run --quiet --manifest-path tools/xtask/Cargo.toml -- verify — PASS (tsc, Vitest 116, Vite build).
+- Публикация npm: `docs` убран из `files` — в тарбол больше не попадают HISTORY.md и внутренний BRIEF-gemini.md; остаются dist, locale, icon, патч и README.
+- Гейт: PASS (tsc, Vitest 116, Vite build).

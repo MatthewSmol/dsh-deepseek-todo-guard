@@ -21,8 +21,7 @@
     "icon.svg",
     "cordis.patch.yml",
     "README.md",
-    "README.ru.md",
-    "docs"
+    "README.ru.md"
   ],
   "scripts": {
     "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
